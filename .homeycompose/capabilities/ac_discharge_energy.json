@@ -1,0 +1,17 @@
+{
+  "type": "number",
+  "min": 0,
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "title": {
+    "en": "Estimated AC discharged energy",
+    "nl": "Geschatte AC-ontlaadenergie"
+  },
+  "units": {
+    "en": "kWh",
+    "nl": "kWh"
+  },
+  "decimals": 4
+}
