@@ -55,7 +55,11 @@
     "max_charge_power_limit",
     "max_discharge_power_limit",
     "target_power",
-    "target_power_mode"
+    "target_power_mode",
+    "ac_charge_energy",
+    "ac_discharge_energy",
+    "ac_energy_gap_count",
+    "ac_energy_sample_time"
   ],
   "capabilitiesOptions": {
     "onoff": {
