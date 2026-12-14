@@ -1,0 +1,17 @@
+{
+  "type": "number",
+  "min": 0,
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false,
+  "title": {
+    "en": "AC energy sample timestamp",
+    "nl": "AC-energie meettijd (Unix)"
+  },
+  "units": {
+    "en": "s",
+    "nl": "s"
+  },
+  "decimals": 3
+}
