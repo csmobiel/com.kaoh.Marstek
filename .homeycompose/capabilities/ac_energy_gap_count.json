@@ -1,0 +1,13 @@
+{
+  "type": "number",
+  "min": 0,
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "title": {
+    "en": "AC energy measurement gaps",
+    "nl": "AC-energie meetonderbrekingen"
+  },
+  "decimals": 0
+}
