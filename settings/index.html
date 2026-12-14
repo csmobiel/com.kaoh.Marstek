@@ -442,7 +442,13 @@
         return;
       }
 
-      if (!confirm('Are you sure you want to write value ' + value + ' to register ' + address + '?')) {
+      try {
+        const confirmed = await new Promise((resolve, reject) => {
+          homeyApi.confirm('Are you sure you want to write value ' + value + ' to register ' + address + '?', (err, ok) => err ? reject(err) : resolve(ok));
+        });
+        if (confirmed !== true) return;
+      } catch (error) {
+        resultDiv.textContent = 'Confirmation failed: ' + error.message;
         return;
       }
 
