@@ -3689,7 +3689,11 @@
         "max_charge_power_limit",
         "max_discharge_power_limit",
         "target_power",
-        "target_power_mode"
+        "target_power_mode",
+        "ac_charge_energy",
+        "ac_discharge_energy",
+        "ac_energy_gap_count",
+        "ac_energy_sample_time"
       ],
       "capabilitiesOptions": {
         "onoff": {
@@ -4853,6 +4857,70 @@
       "getable": true,
       "setable": true,
       "uiComponent": "picker"
+    },
+    "ac_charge_energy": {
+      "type": "number",
+      "min": 0,
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Estimated AC charged energy",
+        "nl": "Geschatte AC-laadenergie"
+      },
+      "units": {
+        "en": "kWh",
+        "nl": "kWh"
+      },
+      "decimals": 4
+    },
+    "ac_discharge_energy": {
+      "type": "number",
+      "min": 0,
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Estimated AC discharged energy",
+        "nl": "Geschatte AC-ontlaadenergie"
+      },
+      "units": {
+        "en": "kWh",
+        "nl": "kWh"
+      },
+      "decimals": 4
+    },
+    "ac_energy_gap_count": {
+      "type": "number",
+      "min": 0,
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "AC energy measurement gaps",
+        "nl": "AC-energie meetonderbrekingen"
+      },
+      "decimals": 0
+    },
+    "ac_energy_sample_time": {
+      "type": "number",
+      "min": 0,
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false,
+      "title": {
+        "en": "AC energy sample timestamp",
+        "nl": "AC-energie meettijd (Unix)"
+      },
+      "units": {
+        "en": "s",
+        "nl": "s"
+      },
+      "decimals": 3
     }
   }
 }
