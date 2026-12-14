@@ -2,6 +2,7 @@
 
 const Homey = require('homey');
 const ModbusClient = require('../../api/ModbusClient');
+const ACEnergy = require('../../api/ACEnergy');
 
 class VenusBatteryDevice extends Homey.Device {
 
@@ -137,6 +138,17 @@ class VenusBatteryDevice extends Homey.Device {
 
     // Fix missing capabilities
     await this.repairCapabilities();
+
+    // Passive metering must never prevent normal battery operation.
+    try {
+      for (const id of ['ac_charge_energy', 'ac_discharge_energy', 'ac_energy_gap_count', 'ac_energy_sample_time']) {
+        if (!this.hasCapability(id)) await this.addCapability(id);
+      }
+      this._acEnergy = new ACEnergy(this.getStoreValue('ac_energy_v1'));
+      this._acEnergyLastPublish = 0;
+    } catch (error) {
+      this.log('AC energy setup failed:', error.message);
+    }
 
     // Start polling
     this.startPolling();
@@ -1237,6 +1249,40 @@ async writeDeviceName(name, config) {
     }
   }
 
+  // No Modbus calls: integrate only existing successful AC power reads.
+  _recordACEnergy(watts) {
+    if (!this._acEnergy || this._isDeleted) return;
+    try {
+      const now = Date.now();
+      if (watts === null) this._acEnergy.invalidate();
+      else this._acEnergy.sample(watts, now, Math.min(120000, Math.max(15000, (this.settings.poll_interval || 5000) * 3)));
+      if (!this._acEnergyPublishing && now - this._acEnergyLastPublish >= 60000) {
+        this._publishACEnergy().catch(error => this.log('AC energy checkpoint failed:', error.message));
+      }
+    } catch (error) {
+      this.log('AC energy sample failed:', error.message);
+    }
+  }
+
+  async _publishACEnergy() {
+    if (!this._acEnergy || this._acEnergyPublishing || this._isDeleted) return;
+    this._acEnergyPublishing = true;
+    const state = this._acEnergy.snapshot();
+    try {
+      // Persist before exposing counters: a restart cannot roll published totals back.
+      await this.setStoreValue('ac_energy_v1', state);
+      if (this._isDeleted) return;
+      await this.setCapabilityValue('ac_charge_energy', state.chargeWh / 1000);
+      await this.setCapabilityValue('ac_discharge_energy', state.dischargeWh / 1000);
+      await this.setCapabilityValue('ac_energy_gap_count', state.gapCount);
+      // Publish timestamp last; consumers must check freshness and gap count.
+      await this.setCapabilityValue('ac_energy_sample_time', state.lastAt / 1000);
+      this._acEnergyLastPublish = Date.now();
+    } finally {
+      this._acEnergyPublishing = false;
+    }
+  }
+
   async processBatteryState(slaveId) {
     try {
       // AC Output voltage (0.1V resolution)
@@ -1261,6 +1307,7 @@ async writeDeviceName(name, config) {
       if (reg_power_ac) {
         const power_ac = ModbusClient.bufferToInt32(Buffer.concat(reg_power_ac));
         // Homey convention: inverted sign
+        this._recordACEnergy(-power_ac);
         this.setCapabilityValue('measure_power', (power_ac * -1)).catch(this.error);
         if (power_ac < 0) {
           this.setCapabilityValue('measure_power.imported', Math.abs(power_ac)).catch(this.error);
@@ -1269,6 +1316,8 @@ async writeDeviceName(name, config) {
           this.setCapabilityValue('measure_power.imported', 0).catch(this.error);
           this.setCapabilityValue('measure_power.exported', Math.abs(power_ac)).catch(this.error);
         }
+      } else {
+        this._recordACEnergy(null);
       }
 
       // State of Charge (1% resolution)
