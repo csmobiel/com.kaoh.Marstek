@@ -457,15 +457,35 @@
       let stage = 'confirmation';
       try {
         report('1. Waiting for confirmation: register ' + address + ' = ' + value);
-        const confirmed = await new Promise((resolve, reject) => {
-          homeyApi.confirm('Are you sure you want to write value ' + value + ' to register ' + address + '?', (err, ok) => {
-            report('Confirmation callback: err=' + String(err) + ', ok=' + String(ok) + ', type=' + typeof ok);
-            if (err) reject(err);
-            else resolve(ok);
-          });
+        const confirmed = await new Promise(resolve => {
+          const panel = document.createElement('div');
+          panel.style.cssText = 'padding:12px;margin:8px 0;border:1px solid #a33;border-radius:4px;background:#fff3f3;color:#333;';
+          const message = document.createElement('p');
+          message.textContent = 'Confirm write to device ' + deviceId + ': register ' + address + ' = ' + value + '.';
+          panel.appendChild(message);
+          const yes = document.createElement('button');
+          yes.type = 'button';
+          yes.textContent = 'Confirm write';
+          yes.className = 'danger';
+          const no = document.createElement('button');
+          no.type = 'button';
+          no.textContent = 'Cancel';
+          no.className = 'secondary';
+          panel.appendChild(yes);
+          panel.appendChild(no);
+          let timer;
+          const finish = (ok) => {
+            clearTimeout(timer);
+            panel.remove();
+            resolve(ok);
+          };
+          yes.addEventListener('click', () => finish(true), { once: true });
+          no.addEventListener('click', () => finish(false), { once: true });
+          resultDiv.after(panel);
+          timer = setTimeout(() => finish(false), 60000);
         });
         if (confirmed !== true) {
-          report('No explicit boolean true confirmation; no write sent.');
+          report('Cancelled or confirmation expired; no write sent.');
           return;
         }
         report('2. Confirmed. Sending write API request.');
