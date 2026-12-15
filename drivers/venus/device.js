@@ -923,6 +923,8 @@ async writeDeviceName(name, config) {
         }
       }
 
+      if (generation !== this._pollGeneration) return;
+
       // Recovery reconnect: the connection has produced nothing for several
       // whole cycles, which on this hardware means a half-open socket after the
       // battery rebooted. Replace it - TCP will never tell us it is dead.
@@ -1747,6 +1749,8 @@ async writeDeviceName(name, config) {
           this.log('Failed to update target_power range:', err.message);
         }
       }
+
+      this._assertPollCurrent(generation);
 
       // Derive target_power from the force registers so Homey's standard
       // energy view reflects the requested setpoint (not the measured power,

@@ -112,6 +112,18 @@ class ModbusClient extends EventEmitter {
 
   async connect(config) {
     if (this._retired) return false;
+    if (!this._serializeRequests) return this._connect(config);
+    if (this._connectPromise) return this._connectPromise;
+    if (this.connected && this.client && this.config?.ip === config.ip &&
+        (this.config.port || 502) === (config.port || 502)) return true;
+    const pending = this._connect(config);
+    this._connectPromise = pending;
+    try { return await pending; }
+    finally { if (this._connectPromise === pending) this._connectPromise = null; }
+  }
+
+  async _connect(config) {
+    if (this._retired) return false;
     this.config = config;
 
     try {
@@ -350,6 +362,7 @@ class ModbusClient extends EventEmitter {
         if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
         client.setID(slaveId || 1);
         const response = await client.readHoldingRegisters(address, quantity);
+        if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
         this._hasEverSucceeded = true;
         // Preserve the modbus-stream return shape (array of buffers) so
         // existing device.js callers that do Buffer.concat([...]) keep working.
@@ -387,6 +400,7 @@ class ModbusClient extends EventEmitter {
         if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
         client.setID(slaveId || 1);
         await client.writeRegister(address, value);
+        if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
         this._hasEverSucceeded = true;
         return;
       } catch (err) {
@@ -423,6 +437,7 @@ class ModbusClient extends EventEmitter {
 
     client.setID(slaveId || 1);
     await client.writeRegisters(address, regs);
+    if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
     this._hasEverSucceeded = true;
   }
 
