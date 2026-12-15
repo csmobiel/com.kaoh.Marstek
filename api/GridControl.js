@@ -40,6 +40,14 @@ function computeTarget({mode,gridW,batteryW,soc,limit}) {
   return soc>=100?0:Math.floor(Math.min(2500,limit,Math.max(0,-houseW-50)));
 }
 
+function validateActual(mode, previous, batteryW, limit) {
+  if (!Number.isFinite(batteryW) || !Number.isInteger(limit)) throw new Error('Invalid battery measurement');
+  if ((mode==='NOM'&&batteryW>30)||(mode==='SOLAR_CHARGE'&&batteryW<-30) ||
+      Math.abs(batteryW)>limit+50 || (previous===0&&Math.abs(batteryW)>30)) {
+    throw new Error('Unexpected measured battery direction or power');
+  }
+}
+
 function shouldWrite(mode, previous, target, gridW) {
   if(target===previous) return false;
   return target===0||Math.abs(target-previous)>=30||
@@ -53,7 +61,7 @@ function readP1(ip, http) {
     timer=setTimeout(()=>{if(req)req.destroy();finish(new Error('P1 request timed out'));},3000);
     try {
       req=http.get({hostname:ip,port:80,path:'/api/v1/telegram',agent:false,headers:{'Cache-Control':'no-cache','Accept':'text/plain'}},res=>{
-        if(res.statusCode!==200){res.resume();finish(new Error('P1 HTTP '+res.statusCode));return;}
+        if(res.statusCode!==200){finish(new Error('P1 HTTP '+res.statusCode));req.destroy();return;}
         let size=0; const chunks=[];
         res.on('data',chunk=>{size+=chunk.length;if(size>65536){finish(new Error('P1 telegram too large'));req.destroy();}else chunks.push(chunk);});
         res.on('end',()=>{try{finish(null,parseTelegram(Buffer.concat(chunks).toString('utf8'),Date.now()));}catch(e){finish(e);}});
@@ -73,7 +81,7 @@ class GridControl {
   get active(){return this.session!==null;}
   start(request){
     if(this.session||this.inFlight)throw new Error('Grid control is already running');
-    this.session={...request,lastTarget:0,needsStop:false};
+    this.session={...request,lastTarget:0,needsStop:false,abortAfterStop:false};
     this._schedule(this.session,0);
   }
   refresh(request){
@@ -108,4 +116,4 @@ class GridControl {
   }
 }
 
-module.exports = {validateRequest,parseTelegram,computeTarget,shouldWrite,readP1,GridControl};
+module.exports = {validateRequest,parseTelegram,computeTarget,validateActual,shouldWrite,readP1,GridControl};

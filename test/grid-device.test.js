@@ -1,0 +1,97 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const Module=require('node:module');
+const grid=require('../api/GridControl');
+const devicePath=require.resolve('../drivers/venus/device');
+let sample;
+const load=Module._load;
+try {
+  Module._load=function(request,parent,isMain){
+    if(parent?.filename===devicePath){
+      if(request==='homey')return {Device:class {}};
+      if(request==='../../api/ModbusClient')return {};
+      if(request==='../../api/ACEnergy')return class {};
+      if(request==='../../api/GridControl')return {...grid,readP1:()=>sample()};
+    }
+    return load.call(this,request,parent,isMain);
+  };
+  var Device=require(devicePath);
+} finally {Module._load=load;}
+
+function fixture(mode='NOM'){
+  const d=Object.create(Device.prototype);
+  const regs=new Map([[42000,21930],[42010,0],[42011,50],[42020,0],[42021,0],[43000,1],[44003,800],[44002,2500],[32104,50]]);
+  const caps={backup_mode:false,alarm_generic:null,target_power:0,force_charge_mode:'none',target_power_mode:'homey',user_work_mode:'control_mode'};
+  const writes=[];
+  const f={d,regs,caps,writes,house:1584,battery:0,p1Error:false,wrongSign:false};
+  d.deviceVersion='v3';
+  d.getCapabilityValue=k=>caps[k];
+  d.setCapabilityValue=async(k,v)=>{caps[k]=v;};
+  d.error=()=>{};
+  d.apiReadRegister=async(address)=>{
+    if(address===32202)return {success:true,int32:-f.battery};
+    if(address===35100)return {success:true,uint16:f.battery>0?2:f.battery<0?3:1};
+    if(!regs.has(address))throw Error('Unknown register '+address);
+    return {success:true,uint16:regs.get(address)};
+  };
+  d.apiWriteRegister=async(address,value)=>{
+    writes.push([address,value]);regs.set(address,value);
+    const force=regs.get(42010);
+    f.battery=force===1?regs.get(42020):force===2?-regs.get(42021):0;
+    if(f.wrongSign)f.battery=-f.battery;
+    return {success:true};
+  };
+  sample=async()=>{
+    if(f.p1Error)throw Error('P1 missing');
+    return {at:Date.now(),gridW:f.house+f.battery};
+  };
+  f.session={mode,ip:'192.168.50.2',validUntil:Date.now()+900000,lastTarget:0,needsStop:false,abortAfterStop:false};
+  f.step=()=>d._gridRun(f.session,()=>true);
+  return f;
+}
+
+test('real driver methods: NOM power, no redundant writes, actual load change, stop and no persistent writes',async()=>{
+  const f=fixture();
+  assert.equal(await f.step(),'ok');assert.equal(f.battery,-800);assert.equal(f.regs.get(42010),2);
+  assert.equal(f.caps.target_power,-800);const n=f.writes.length;
+  assert.equal(await f.step(),'ok');assert.equal(f.writes.length,n);
+  f.house=450;assert.equal(await f.step(),'ok');assert.equal(f.battery,-400);
+  f.house=10;assert.equal(await f.step(),'ok');assert.equal(f.battery,0);assert.equal(f.regs.get(42010),0);
+  assert.ok(f.writes.every(([a])=>a!==44002&&a!==44003));
+});
+test('real driver methods: solar charge, cap, SOC cutoff, no reverse',async()=>{
+  const f=fixture('SOLAR_CHARGE');f.house=-1000;
+  assert.equal(await f.step(),'ok');assert.equal(f.battery,950);assert.equal(f.regs.get(42010),1);
+  f.house=-4000;assert.equal(await f.step(),'ok');assert.equal(f.battery,2500);
+  f.regs.set(32104,100);assert.equal(await f.step(),'ok');assert.equal(f.battery,0);
+});
+test('real driver methods: P1 outage stops, then resumes; expired lease stops',async()=>{
+  const f=fixture();await f.step();f.p1Error=true;
+  assert.equal(await f.step(),'ok');assert.equal(f.battery,0);
+  f.p1Error=false;assert.equal(await f.step(),'ok');assert.equal(f.battery,-800);
+  f.session.validUntil=Date.now()-1;assert.equal(await f.step(),'done');assert.equal(f.battery,0);
+});
+test('real driver methods: inverted physical response stops and aborts session',async()=>{
+  const f=fixture();f.wrongSign=true;
+  await f.step();assert.equal(f.battery,800);
+  assert.equal(await f.step(),'done');assert.equal(f.battery,0);assert.equal(f.session.abortAfterStop,true);
+});
+test('real driver methods: SOC reserve, busy polling and manual verified standby',async()=>{
+  const f=fixture();f.d._pollInFlight=true;
+  assert.equal(await f.step(),'busy');assert.equal(f.writes.length,0);f.d._pollInFlight=false;
+  await f.step();f.regs.set(32104,15);
+  assert.equal(await f.step(),'ok');assert.equal(f.battery,0);
+  f.regs.set(32104,50);await f.step();
+  let cancelled=false;f.d._gridControl={active:true,cancel:async()=>{cancelled=true;}};
+  await f.d.actionVerifiedStandby();assert.equal(cancelled,true);assert.equal(f.battery,0);
+});
+test('real driver methods: reject invalid limit before arming, then arm and refresh',async()=>{
+  const f=fixture();let started;
+  f.d._gridControl={refresh:()=>false,cancel:async()=>{},start:r=>{started=r;}};
+  const args={mode:'NOM',p1_ip:'192.168.50.2',valid_until:String(Date.now()+900000)};
+  f.regs.set(44003,0);await assert.rejects(f.d.actionSetHomeyGridControl(args));assert.equal(started,undefined);
+  f.regs.set(44003,800);await f.d.actionSetHomeyGridControl(args);assert.equal(started.mode,'NOM');
+  f.d._gridControl.refresh=()=>true;const n=f.writes.length;
+  await f.d.actionSetHomeyGridControl(args);assert.equal(f.writes.length,n);
+});

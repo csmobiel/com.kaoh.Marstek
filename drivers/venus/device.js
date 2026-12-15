@@ -3,7 +3,7 @@
 const Homey = require('homey');
 const ModbusClient = require('../../api/ModbusClient');
 const ACEnergy = require('../../api/ACEnergy');
-const {validateRequest, computeTarget, shouldWrite, readP1, GridControl} = require('../../api/GridControl');
+const {validateRequest, computeTarget, validateActual, shouldWrite, readP1, GridControl} = require('../../api/GridControl');
 const http = require('http');
 
 class VenusBatteryDevice extends Homey.Device {
@@ -2441,8 +2441,9 @@ async writeDeviceName(name, config) {
           await this._v3VerifiedStandbyUnlocked();
           session.lastTarget = 0;
           session.needsStop = false;
-          return Date.now() >= session.validUntil ? 'done' : 'ok';
+          return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
         }
+        let hardwareFault = true;
         try {
           if (this.getCapabilityValue('backup_mode') !== false ||
               this.getCapabilityValue('alarm_generic') === true) throw new Error('Battery alarm or backup active');
@@ -2459,6 +2460,8 @@ async writeDeviceName(name, config) {
           const ac = await this.apiReadRegister(32202, 2);
           const acAt = Date.now();
           if (!ac.success || !Number.isInteger(ac.int32)) throw new Error('Missing measured battery power');
+          validateActual(session.mode, session.lastTarget, -ac.int32, limit);
+          hardwareFault = false; // P1-only errors may recover without a new planner decision.
           const p1 = await readP1(session.ip, http);
           if (Math.abs(p1.at - acAt) > 7000) throw new Error('P1 and battery samples not aligned');
           const target = computeTarget({mode:session.mode,gridW:p1.gridW,batteryW:-ac.int32,soc,limit});
@@ -2471,17 +2474,19 @@ async writeDeviceName(name, config) {
             return 'done';
           }
           if (shouldWrite(session.mode, session.lastTarget, target, p1.gridW)) {
+            hardwareFault = true; // An ambiguous write must not restart this session.
             await this._gridApplyTarget(session, target);
           }
           return 'ok';
         } catch (error) {
           session.needsStop = true;
+          session.abortAfterStop = hardwareFault;
           // Even if a write failed ambiguously, do not resume until actual standby is confirmed.
           await this._v3VerifiedStandbyUnlocked();
           session.lastTarget = 0;
           session.needsStop = false;
           this.error('Homey grid control stopped for invalid data:', error.message);
-          return Date.now() >= session.validUntil ? 'done' : 'ok';
+          return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
         }
       });
     } finally {

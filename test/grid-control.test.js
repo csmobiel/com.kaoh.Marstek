@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {validateRequest,parseTelegram,computeTarget,shouldWrite,GridControl}=require('../api/GridControl');
+const {validateRequest,parseTelegram,computeTarget,validateActual,shouldWrite,GridControl}=require('../api/GridControl');
 const t=Date.UTC(2026,11,15,13,25,44);
 const raw='\r\n0-0:1.0.0(261215142544W)\r\n1-0:1.7.0(01.584*kW)\r\n1-0:2.7.0(00.000*kW)\r\n';
 const c=(gridW,batteryW,soc=50,mode='NOM',limit=2500)=>computeTarget({mode,gridW,batteryW,soc,limit});
@@ -37,6 +37,15 @@ test('deadband with immediate zero and export/import correction',()=>{
   assert.equal(shouldWrite('NOM',-20,0,0),true);
   assert.equal(shouldWrite('NOM',-500,-490,-1),true);
   assert.equal(shouldWrite('SOLAR_CHARGE',500,490,1),true);
+});
+test('unexpected measured power aborts rather than charging in NOM',()=>{
+  assert.doesNotThrow(()=>validateActual('NOM',-800,-790,800));
+  assert.doesNotThrow(()=>validateActual('NOM',-800,0,800));
+  assert.throws(()=>validateActual('NOM',-800,797,800));
+  assert.throws(()=>validateActual('NOM',-800,-900,800));
+  assert.throws(()=>validateActual('NOM',0,-100,800));
+  assert.throws(()=>validateActual('SOLAR_CHARGE',500,-200,2500));
+  assert.doesNotThrow(()=>validateActual('SOLAR_CHARGE',500,490,2500));
 });
 test('lease and private IP validation',()=>{
   assert.equal(validateRequest('NOM','192.168.50.2',String(t+900000),t).validUntil,t+900000);
