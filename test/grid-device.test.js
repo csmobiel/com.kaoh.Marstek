@@ -39,7 +39,7 @@ function fixture(mode='NOM'){
     writes.push([address,value]);regs.set(address,value);
     const force=regs.get(42010);
     f.battery=force===1?regs.get(42020):force===2?-regs.get(42021):0;
-    if(f.wrongSign)f.battery=-f.battery;
+    if(f.wrongSign && f.battery!==0)f.battery=-f.battery;
     return {success:true};
   };
   sample=async()=>{
