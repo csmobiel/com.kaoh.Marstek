@@ -2221,6 +2221,10 @@ async writeDeviceName(name, config) {
   // non-idle mode (stored in device-store) or falls back to anti_feed.
   async onCapabilityOnoff(value, opts = {}) {
     try {
+      if (this.deviceVersion === 'v3' && value === false) {
+        await this._v3ControlTransition('homey', true);
+        return;
+      }
       if (this.getCapabilityValue('onoff') === value) {
         this.log(`onoff already ${value}, skipping redundant write`);
         return;
@@ -2254,10 +2258,104 @@ async writeDeviceName(name, config) {
   // Homey standard energy capability: positive = charge, negative = discharge, 0 = idle.
   // Translates to the Marstek force-mode + force_*_power registers and ensures
   // RS485 control is active so the request actually takes effect.
+  // V3: do not infer a stopped force strategy from cached Homey capabilities.
+  // Read before writing; never enable RS485 over a known stale force command.
+  async _v3ReadControlRegister(address) {
+    const r = await this.apiReadRegister(address, 1);
+    if (!r.success || !Number.isInteger(r.uint16) || r.uint16 < 0 || r.uint16 > 65535) {
+      throw new Error('Cannot verify control register ' + address);
+    }
+    return r.uint16;
+  }
+
+  async _v3VerifyControlRegister(address, expected) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (await this._v3ReadControlRegister(address) === expected) return;
+      if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error('Control register read-back mismatch: ' + address + ', expected ' + expected);
+  }
+
+  async _v3SetControlRegister(address, value) {
+    if (await this._v3ReadControlRegister(address) !== value) {
+      await this.apiWriteRegister(address, value);
+      await this._v3VerifyControlRegister(address, value);
+    }
+  }
+
+  async _v3NeutralizeForce() {
+    // Clear ordinary force mode first, even if the cached target is zero.
+    await this._v3SetControlRegister(42010, 0);
+    // 42011 is an independent, sticky SOC strategy. Use fresh hardware SOC,
+    // not the cached target or the cached force-mode label.
+    const target = await this._v3ReadControlRegister(42011);
+    const soc = await this._v3ReadControlRegister(32104);
+    if (soc > 100) throw new Error('Invalid battery SOC; cannot verify neutral force target');
+    if (target !== soc) {
+      if (soc < 11) throw new Error('SOC below supported neutral target; stop requires manual verification');
+      await this._v3SetControlRegister(42011, soc);
+    }
+    await this._v3VerifyControlRegister(42010, 0);
+    await this.setCapabilityValue('force_charge_target', soc);
+    await this.setCapabilityValue('force_charge_mode', 'none');
+    await this.setCapabilityValue('target_power', 0);
+  }
+
+  async _v3ControlTransition(value, explicitStop = false) {
+    if (this._v3ControlTransitionBusy) throw new Error('Another V3 control transition is running');
+    this._v3ControlTransitionBusy = true;
+    try {
+      const flag = await this._v3ReadControlRegister(42000);
+      if (flag !== 21930 && flag !== 21947) throw new Error('Unknown RS485 control flag');
+      if (value === 'homey') {
+        if (flag !== 21930 || explicitStop) {
+          await this._v3NeutralizeForce();
+          await this._v3SetControlRegister(42000, 21930);
+          await this._v3VerifyControlRegister(42010, 0);
+          await this.setCapabilityValue('onoff', false);
+        }
+        await this._v3VerifyControlRegister(42000, 21930);
+        await this.setCapabilityValue('user_work_mode', 'control_mode');
+        await this.setCapabilityValue('target_power_mode', 'homey');
+      } else if (value === 'anti_feed') {
+        const mode = await this._v3ReadControlRegister(43000);
+        if (flag !== 21947 || mode !== 1) {
+          await this._v3NeutralizeForce();
+          await this._v3SetControlRegister(42000, 21947);
+          await this._v3SetControlRegister(43000, 1);
+        }
+        await this._v3VerifyControlRegister(42000, 21947);
+        await this._v3VerifyControlRegister(43000, 1);
+        await this.setCapabilityValue('force_charge_mode', 'none');
+        await this.setCapabilityValue('target_power', 0);
+        await this.setCapabilityValue('user_work_mode', 'anti_feed');
+        await this.setCapabilityValue('target_power_mode', 'anti_feed');
+        await this.setCapabilityValue('onoff', true);
+        await this.setStoreValue('lastActiveMode', 'anti_feed');
+      } else {
+        throw new Error('Unsupported V3 control transition');
+      }
+    } finally {
+      this._v3ControlTransitionBusy = false;
+    }
+  }
+
   async onCapabilityTargetPower(value, opts = {}) {
     try {
       const slaveId = this.settings.slave_id || 1;
       const power = Math.round(Number(value) || 0);
+
+      if (this.deviceVersion === 'v3') {
+        if (this._v3ControlTransitionBusy) throw new Error('Another V3 control transition is running');
+        if (power === 0) {
+          await this._v3ControlTransition('homey', true);
+          return;
+        }
+        if (this.getCapabilityValue('user_work_mode') !== 'control_mode' ||
+            this.getCapabilityValue('target_power_mode') !== 'homey') {
+          await this._v3ControlTransition('homey');
+        }
+      }
 
       // Hot-path guard: at sustained 1Hz from external orchestrators many
       // consecutive writes carry the same setpoint (stable grid load). Skip
@@ -2366,6 +2464,10 @@ async writeDeviceName(name, config) {
   // battery's autonomous modes. Maps 1:1 onto user_work_mode.
   async onCapabilityTargetPowerMode(value, opts = {}) {
     try {
+      if (this.deviceVersion === 'v3' && (value === 'homey' || value === 'anti_feed')) {
+        await this._v3ControlTransition(value);
+        return;
+      }
       // Idempotency guard against stale refresh-writes from the mobile app.
       if (this.getCapabilityValue('target_power_mode') === value) {
         this.log(`target_power_mode already ${value}, skipping redundant write`);
