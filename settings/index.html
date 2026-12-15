@@ -431,49 +431,70 @@
       this.textContent = 'Read Register';
     });
 
-    // Write register
+    // Write register: explicit confirmation and read-back diagnostics.
     document.getElementById('writeRegisterBtn').addEventListener('click', async function() {
-      const address = parseInt(document.getElementById('registerAddress').value);
-      const value = parseInt(document.getElementById('writeValue').value);
+      const address = Number(document.getElementById('registerAddress').value);
+      const rawValue = document.getElementById('writeValue').value;
+      const value = Number(rawValue);
+      const deviceId = selectedDevice;
       const resultDiv = document.getElementById('writeResult');
-
-      if (isNaN(address) || isNaN(value)) {
-        resultDiv.innerHTML = '<div class="status error">Please enter valid address and value</div>';
+      const button = this;
+      const steps = [];
+      const report = (message) => {
+        steps.push(message);
+        resultDiv.textContent = steps.join('\n');
+        resultDiv.style.whiteSpace = 'pre-wrap';
+      };
+      resultDiv.textContent = '';
+      if (!deviceId || rawValue.trim() === '' || document.getElementById('registerAddress').value.trim() === '' ||
+          !Number.isInteger(address) || address < 0 || address > 65535 ||
+          !Number.isInteger(value) || value < 0 || value > 65535) {
+        report('Invalid device, register address or value.');
         return;
       }
-
+      button.disabled = true;
+      button.textContent = 'Confirming...';
+      let stage = 'confirmation';
       try {
+        report('1. Waiting for confirmation: register ' + address + ' = ' + value);
         const confirmed = await new Promise((resolve, reject) => {
-          homeyApi.confirm('Are you sure you want to write value ' + value + ' to register ' + address + '?', (err, ok) => err ? reject(err) : resolve(ok));
+          homeyApi.confirm('Are you sure you want to write value ' + value + ' to register ' + address + '?', (err, ok) => {
+            report('Confirmation callback: err=' + String(err) + ', ok=' + String(ok) + ', type=' + typeof ok);
+            if (err) reject(err);
+            else resolve(ok);
+          });
         });
-        if (confirmed !== true) return;
-      } catch (error) {
-        resultDiv.textContent = 'Confirmation failed: ' + error.message;
-        return;
-      }
-
-      this.disabled = true;
-      this.textContent = 'Writing...';
-      resultDiv.innerHTML = '<div class="status info">Writing to register ' + address + '...</div>';
-
-      try {
-        const result = await homeyApi.api('POST', '/writeRegister', {
-          deviceId: selectedDevice,
-          address: address,
-          value: value
-        });
-
-        if (result.success) {
-          resultDiv.innerHTML = '<div class="status success">Write successful! Value ' + value + ' written to register ' + address + '</div>';
+        if (confirmed !== true) {
+          report('No explicit boolean true confirmation; no write sent.');
+          return;
+        }
+        report('2. Confirmed. Sending write API request.');
+        stage = 'write API';
+        button.textContent = 'Writing...';
+        const result = await homeyApi.api('POST', '/writeRegister', { deviceId, address, value });
+        report('3. Write API response: ' + JSON.stringify(result));
+        if (!result || result.success !== true) {
+          report('Write not confirmed by API; no retry.');
+          return;
+        }
+        stage = 'read-back';
+        report('4. Reading register back after 1 second...');
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const read = await homeyApi.api('POST', '/readRegister', { deviceId, address, count: 1 });
+        report('5. Read API response: ' + JSON.stringify(read));
+        if (!read || read.success !== true) {
+          report('Read-back failed; stored value unknown.');
+        } else if (read.uint16 === value) {
+          report('VERIFIED: register read-back matches requested value ' + value + '.');
         } else {
-          resultDiv.innerHTML = '<div class="status error">Error: ' + result.error + '</div>';
+          report('MISMATCH: requested ' + value + ', read ' + read.uint16 + '. No automatic retry.');
         }
       } catch (error) {
-        resultDiv.innerHTML = '<div class="status error">Error: ' + error.message + '</div>';
+        report('Error during ' + stage + ': ' + (error && error.message ? error.message : String(error)));
+      } finally {
+        button.disabled = !selectedDevice;
+        button.textContent = 'Write Register';
       }
-
-      this.disabled = false;
-      this.textContent = 'Write Register';
     });
 
     // Poll device state
