@@ -490,8 +490,8 @@ async writeDeviceName(name, config) {
       const key = 'persistent_limit_last_attempt_' + address;
       const previous = this.getStoreValue(key);
       const now = Date.now();
-      if (power > current.uint16 && typeof previous === 'number' && now - previous < 15 * 60 * 1000) {
-        throw new Error('Power limit increase rate-limited (15 minutes since last change attempt)');
+      if (power > current.uint16 && typeof previous === 'number' && now - previous < 14 * 60 * 1000) {
+        throw new Error('Power limit increase rate-limited (14 minutes since last change attempt)');
       }
       // Record before writing: an ambiguous failure must not trigger repeated increases.
       await this.setStoreValue(key, now);
