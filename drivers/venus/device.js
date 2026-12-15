@@ -2221,16 +2221,13 @@ async writeDeviceName(name, config) {
   // non-idle mode (stored in device-store) or falls back to anti_feed.
   async onCapabilityOnoff(value, opts = {}) {
     try {
-      if (this.deviceVersion === 'v3' && value === false) {
-        await this._v3ControlTransition('homey', true);
-        return;
-      }
       if (this.getCapabilityValue('onoff') === value) {
         this.log(`onoff already ${value}, skipping redundant write`);
         return;
       }
 
       if (value === false) {
+        if (this.deviceVersion === 'v3') return await this.actionVerifiedStandby();
         await this.onCapabilityTargetPowerMode('homey');
         await this.onCapabilityTargetPower(0);
       } else {
@@ -2302,9 +2299,7 @@ async writeDeviceName(name, config) {
   }
 
   async _v3ControlTransition(value, explicitStop = false) {
-    if (this._v3ControlTransitionBusy) throw new Error('Another V3 control transition is running');
-    this._v3ControlTransitionBusy = true;
-    try {
+    {
       const flag = await this._v3ReadControlRegister(42000);
       if (flag !== 21930 && flag !== 21947) throw new Error('Unknown RS485 control flag');
       if (value === 'homey') {
@@ -2335,27 +2330,53 @@ async writeDeviceName(name, config) {
       } else {
         throw new Error('Unsupported V3 control transition');
       }
+    }
+  }
+
+  async _v3WithControlLock(fn) {
+    if (this._v3ControlTransitionBusy) throw new Error('Another V3 control transition is running');
+    this._v3ControlTransitionBusy = true;
+    try {
+      return await fn();
     } finally {
       this._v3ControlTransitionBusy = false;
     }
   }
 
+  // Explicit Flow action, not a possibly replayed slider value from the UI.
+  async actionVerifiedStandby() {
+    if (this.deviceVersion !== 'v3') throw new Error('Verified standby requires Venus V3');
+    return this._v3WithControlLock(async () => {
+      await this._v3ControlTransition('homey', true);
+      // Confirm measured AC power AND inverter state, without rewriting registers.
+      // Permit only a small residual power consistent with standby consumption.
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const p = await this.apiReadRegister(32202, 2);
+        const mode = await this._v3ReadControlRegister(35100);
+        if (p.success && Number.isInteger(p.int32) && Math.abs(p.int32) <= 30 &&
+            (mode === 0 || mode === 1)) {
+          await this._v3VerifyControlRegister(42000, 21930);
+          await this._v3VerifyControlRegister(42010, 0);
+          await this.setCapabilityValue('onoff', false);
+          return true;
+        }
+        if (attempt < 5) await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      throw new Error('Standby not confirmed by measured power and inverter state');
+    });
+  }
+
   async onCapabilityTargetPower(value, opts = {}) {
+    if (this.deviceVersion === 'v3') {
+      return this._v3WithControlLock(() => this._onCapabilityTargetPower(value, opts));
+    }
+    return this._onCapabilityTargetPower(value, opts);
+  }
+
+  async _onCapabilityTargetPower(value, opts = {}) {
     try {
       const slaveId = this.settings.slave_id || 1;
       const power = Math.round(Number(value) || 0);
-
-      if (this.deviceVersion === 'v3') {
-        if (this._v3ControlTransitionBusy) throw new Error('Another V3 control transition is running');
-        if (power === 0) {
-          await this._v3ControlTransition('homey', true);
-          return;
-        }
-        if (this.getCapabilityValue('user_work_mode') !== 'control_mode' ||
-            this.getCapabilityValue('target_power_mode') !== 'homey') {
-          await this._v3ControlTransition('homey');
-        }
-      }
 
       // Hot-path guard: at sustained 1Hz from external orchestrators many
       // consecutive writes carry the same setpoint (stable grid load). Skip
@@ -2364,6 +2385,17 @@ async writeDeviceName(name, config) {
       if (this.getCapabilityValue('target_power') === power) {
         this.log(`target_power already ${power}W, skipping redundant write`);
         return;
+      }
+
+      if (this.deviceVersion === 'v3') {
+        if (power === 0) {
+          await this._v3ControlTransition('homey', true);
+          return;
+        }
+        if (this.getCapabilityValue('user_work_mode') !== 'control_mode' ||
+            this.getCapabilityValue('target_power_mode') !== 'homey') {
+          await this._v3ControlTransition('homey');
+        }
       }
 
       if (!await this.connectModbus()) {
@@ -2437,6 +2469,12 @@ async writeDeviceName(name, config) {
         }
       }
 
+      if (this.deviceVersion === 'v3' && newReg42010 !== prevReg42010) {
+        await this._v3VerifyControlRegister(42000, 21930);
+        await this._v3VerifyControlRegister(42010, newReg42010);
+        if (power > 0) await this._v3VerifyControlRegister(42020, Math.min(2500, power));
+        if (power < 0) await this._v3VerifyControlRegister(42021, Math.min(2500, Math.abs(power)));
+      }
       await this.setCapabilityValue('force_charge_mode', newForceMode).catch(this.error);
       await this.setCapabilityValue('target_power', power).catch(this.error);
       await this.setCapabilityValue('target_power_mode', 'homey').catch(this.error);
@@ -2464,13 +2502,14 @@ async writeDeviceName(name, config) {
   // battery's autonomous modes. Maps 1:1 onto user_work_mode.
   async onCapabilityTargetPowerMode(value, opts = {}) {
     try {
-      if (this.deviceVersion === 'v3' && (value === 'homey' || value === 'anti_feed')) {
-        await this._v3ControlTransition(value);
-        return;
-      }
       // Idempotency guard against stale refresh-writes from the mobile app.
       if (this.getCapabilityValue('target_power_mode') === value) {
         this.log(`target_power_mode already ${value}, skipping redundant write`);
+        return;
+      }
+
+      if (this.deviceVersion === 'v3' && (value === 'homey' || value === 'anti_feed')) {
+        await this._v3WithControlLock(() => this._v3ControlTransition(value));
         return;
       }
 

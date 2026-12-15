@@ -3661,6 +3661,24 @@
         ]
       },
       {
+        "id": "verified_standby",
+        "title": {
+          "en": "Enter verified standby (Venus V3)",
+          "nl": "Naar gecontroleerde stand-by (Venus V3)"
+        },
+        "hint": {
+          "en": "Clear stale force commands and verify control registers, AC power and inverter state. Fails if standby cannot be confirmed.",
+          "nl": "Neutraliseer oude opdrachten en controleer registers, AC-vermogen en omvormerstatus. Geeft een fout als stand-by niet bevestigd is."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=venus"
+          }
+        ]
+      },
+      {
         "id": "set_max_discharge_power_limit",
         "title": {
           "en": "Set maximum discharge power (0–800 W)",

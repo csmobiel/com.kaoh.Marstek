@@ -146,6 +146,10 @@ class VenusBatteryDriver extends Homey.Driver {
 
 registerFlowCardActions() {
   // Existing actions
+  // Explicit standby for automation; verifies the hardware instead of a cached slider.
+  this.homey.flow.getActionCard('verified_standby')
+    .registerRunListener(async (args) => args.device.actionVerifiedStandby());
+
   // Persistent configuration limits; never used as fast setpoints.
   this.homey.flow.getActionCard('set_max_charge_power_limit')
     .registerRunListener(async (args) => args.device.actionSetPersistentPowerLimit(44002, 'max_charge_power_limit', 2500, args));
