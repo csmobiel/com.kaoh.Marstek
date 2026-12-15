@@ -145,6 +145,8 @@ class VenusBatteryDriver extends Homey.Driver {
 }
 
 registerFlowCardActions() {
+  this.homey.flow.getActionCard('set_homey_grid_control')
+    .registerRunListener(async args => args.device.actionSetHomeyGridControl(args));
   // Existing actions
   // Explicit standby for automation; verifies the hardware instead of a cached slider.
   this.homey.flow.getActionCard('verified_standby')

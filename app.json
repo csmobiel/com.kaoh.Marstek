@@ -2850,6 +2850,68 @@
     ],
     "actions": [
       {
+        "id": "set_homey_grid_control",
+        "title": {
+          "en": "Start or refresh Homey grid control (Venus V3)",
+          "nl": "Start of verleng Homey-netregeling (Venus V3)"
+        },
+        "titleFormatted": {
+          "en": "Homey grid mode [[mode]], P1 [[p1_ip]], until [[valid_until]]",
+          "nl": "Homey-netmodus [[mode]], P1 [[p1_ip]], tot [[valid_until]]"
+        },
+        "hint": {
+          "en": "Local P1 feedback every 10 seconds. Set persistent power limit first. Expiry is Unix milliseconds, at most 20 minutes ahead. Stop via verified standby.",
+          "nl": "Lokale P1-regeling om de 10 seconden. Stel eerst de permanente vermogenslimiet in. Eindtijd is Unix-milliseconden, maximaal 20 minuten vooruit. Stop via gecontroleerde stand-by."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=venus"
+          },
+          {
+            "name": "mode",
+            "type": "dropdown",
+            "title": {
+              "en": "Mode",
+              "nl": "Modus"
+            },
+            "values": [
+              {
+                "id": "NOM",
+                "label": {
+                  "en": "Discharge to cover grid import",
+                  "nl": "NOM: netafname compenseren"
+                }
+              },
+              {
+                "id": "SOLAR_CHARGE",
+                "label": {
+                  "en": "Charge from solar surplus",
+                  "nl": "Laden uit zonneoverschot"
+                }
+              }
+            ]
+          },
+          {
+            "name": "p1_ip",
+            "type": "text",
+            "title": {
+              "en": "P1 IPv4 address",
+              "nl": "P1 IPv4-adres"
+            }
+          },
+          {
+            "name": "valid_until",
+            "type": "text",
+            "title": {
+              "en": "Valid until (Unix ms)",
+              "nl": "Geldig tot (Unix ms)"
+            }
+          }
+        ]
+      },
+      {
         "deprecated": true,
         "id": "set_charge_mode",
         "title": {
