@@ -468,6 +468,46 @@ async writeDeviceName(name, config) {
     return response;
   }
 
+  // Persistent power limits: only for occasional mode transitions, not regulation.
+  async actionSetPersistentPowerLimit(address, capability, max, args) {
+    const power = args.power;
+    if (typeof power !== 'number' || !Number.isInteger(power) || power < 0 || power > max) {
+      throw new Error('Invalid power limit: expected integer 0-' + max + ' W');
+    }
+    if (this.deviceVersion !== 'v3') throw new Error('Power limit action is only supported for the Venus v3 driver');
+    if (this._persistentPowerLimitBusy) throw new Error('Another power limit action is running');
+    this._persistentPowerLimitBusy = true;
+    try {
+      const current = await this.apiReadRegister(address, 1);
+      if (!current.success || !Number.isInteger(current.uint16) || current.uint16 < 0 || current.uint16 > 2500) {
+        throw new Error('Cannot verify current power limit; no write sent');
+      }
+      if (current.uint16 === power) {
+        await this.setCapabilityValue(capability, power);
+        return true;
+      }
+      // Allow reductions immediately. Rate-limit increases across app restarts.
+      const key = 'persistent_limit_last_attempt_' + address;
+      const previous = this.getStoreValue(key);
+      const now = Date.now();
+      if (power > current.uint16 && typeof previous === 'number' && now - previous < 15 * 60 * 1000) {
+        throw new Error('Power limit increase rate-limited (15 minutes since last change attempt)');
+      }
+      // Record before writing: an ambiguous failure must not trigger repeated increases.
+      await this.setStoreValue(key, now);
+      await this.apiWriteRegister(address, power);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const actual = await this.apiReadRegister(address, 1);
+      if (!actual.success || actual.uint16 !== power) {
+        throw new Error('Power limit read-back mismatch: requested ' + power + ', read ' + actual.uint16);
+      }
+      await this.setCapabilityValue(capability, actual.uint16);
+      return true;
+    } finally {
+      this._persistentPowerLimitBusy = false;
+    }
+  }
+
   async apiWriteRegister(address, value) {
     if (!await this.connectModbus()) {
       throw new Error('Modbus connection failed');

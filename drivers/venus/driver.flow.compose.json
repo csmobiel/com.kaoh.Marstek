@@ -1,306 +1,306 @@
 {
   "triggers": [
     {
-    "id": "charging_status_changed",
-    "title": {
+      "id": "charging_status_changed",
+      "title": {
         "en": "Charging status changed",
         "nl": "Laadstatus gewijzigd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Charging status changed",
         "nl": "Laadstatus gewijzigd"
-    },
-    "args": [],
-    "tokens": [
+      },
+      "args": [],
+      "tokens": [
         {
-        "name": "status",
-        "type": "string",
-        "title": {
+          "name": "status",
+          "type": "string",
+          "title": {
             "en": "Status",
             "nl": "Status"
+          }
         }
-        }
-    ]
+      ]
     },
     {
-    "id": "battery_started_charging",
-    "title": {
+      "id": "battery_started_charging",
+      "title": {
         "en": "Battery started charging",
         "nl": "Batterij is gaan laden"
-    },
-    "args": []
-    },
-    {
-    "id": "battery_started_discharging",
-    "title": {
-        "en": "Battery started discharging",
-        "nl": "Batterij is gaan ontladen"
-    },
-    "titleFormatted": {
-        "en": "Battery started discharging",
-        "nl": "Batterij is gaan ontladen"
-    },
-    "args": [ ]
+      },
+      "args": []
     },
     {
-    "id": "soc_below_threshold",
-    "title": {
+      "id": "battery_started_discharging",
+      "title": {
+        "en": "Battery started discharging",
+        "nl": "Batterij is gaan ontladen"
+      },
+      "titleFormatted": {
+        "en": "Battery started discharging",
+        "nl": "Batterij is gaan ontladen"
+      },
+      "args": []
+    },
+    {
+      "id": "soc_below_threshold",
+      "title": {
         "en": "Battery level dropped below threshold",
         "nl": "Batterijniveau onder drempel"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery level dropped below threshold",
         "nl": "Batterijniveau onder threshold"
-    },
-    "args": [],
-    "tokens": [
+      },
+      "args": [],
+      "tokens": [
         {
-        "name": "threshold",
-        "type": "number",
-        "title": {
+          "name": "threshold",
+          "type": "number",
+          "title": {
             "en": "Threshold (%)",
             "nl": "Drempel (%)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
-    "id": "soc_above_threshold",
-    "title": {
+      "id": "soc_above_threshold",
+      "title": {
         "en": "Battery level rose above threshold",
         "nl": "Batterijniveau boven drempel"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery level rose above threshold",
         "nl": "Batterijniveau boven threshold"
-    },
-    "args": [],
-    "tokens": [
+      },
+      "args": [],
+      "tokens": [
         {
-        "name": "threshold",
-        "type": "number",
-        "title": {
+          "name": "threshold",
+          "type": "number",
+          "title": {
             "en": "Threshold (%)",
             "nl": "Drempel (%)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
-    "id": "battery_fault_detected",
-    "title": {
+      "id": "battery_fault_detected",
+      "title": {
         "en": "Battery fault detected",
         "nl": "Batterijfout gedetecteerd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery fault detected",
         "nl": "Batterijfout gedetecteerd"
-    },
-    "hint": {
+      },
+      "hint": {
         "en": "Triggered when any battery fault is detected",
         "nl": "Geactiveerd wanneer een batterijfout wordt gedetecteerd"
-    },
-    "tokens": [
+      },
+      "tokens": [
         {
-        "name": "message",
-        "type": "string",
-        "title": {
+          "name": "message",
+          "type": "string",
+          "title": {
             "en": "Fault Message",
             "nl": "Foutmelding"
-        }
+          }
         },
         {
-        "name": "alarm_codes",
-        "type": "string",
-        "title": {
+          "name": "alarm_codes",
+          "type": "string",
+          "title": {
             "en": "Alarm Codes",
             "nl": "Alarm Codes"
+          }
         }
-        }
-    ],
-    "args": []
+      ],
+      "args": []
     },
     {
-    "id": "battery_warning_detected",
-    "title": {
+      "id": "battery_warning_detected",
+      "title": {
         "en": "Battery warning detected",
         "nl": "Batterijwaarschuwing gedetecteerd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery warning detected",
         "nl": "Batterijwaarschuwing gedetecteerd"
-    },
-    "hint": {
+      },
+      "hint": {
         "en": "Triggered when any battery warning is detected",
         "nl": "Geactiveerd wanneer een batterijwaarschuwing wordt gedetecteerd"
-    },
-    "tokens": [
+      },
+      "tokens": [
         {
-        "name": "message",
-        "type": "string",
-        "title": {
+          "name": "message",
+          "type": "string",
+          "title": {
             "en": "Warning Message",
             "nl": "Waarschuwingsbericht"
-        }
+          }
         },
         {
-        "name": "alarm_codes",
-        "type": "string",
-        "title": {
+          "name": "alarm_codes",
+          "type": "string",
+          "title": {
             "en": "Alarm Codes",
             "nl": "Alarm Codes"
+          }
         }
-        }
-    ],
-    "args": []
+      ],
+      "args": []
     },
     {
-    "id": "grid_fault_detected",
-    "title": {
+      "id": "grid_fault_detected",
+      "title": {
         "en": "Grid fault detected",
         "nl": "Netwerkfout gedetecteerd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Grid fault detected",
         "nl": "Netwerkfout gedetecteerd"
-    },
-    "hint": {
+      },
+      "hint": {
         "en": "Triggered when grid-related faults are detected",
         "nl": "Geactiveerd wanneer netwerkgerelateerde fouten worden gedetecteerd"
-    },
-    "tokens": [
+      },
+      "tokens": [
         {
-        "name": "message",
-        "type": "string",
-        "title": {
+          "name": "message",
+          "type": "string",
+          "title": {
             "en": "Grid Fault Details",
             "nl": "Netwerkfout Details"
+          }
         }
-        }
-    ],
-    "args": []
+      ],
+      "args": []
     },
     {
-    "id": "battery_system_fault_detected",
-    "title": {
+      "id": "battery_system_fault_detected",
+      "title": {
         "en": "Battery system fault detected",
         "nl": "Batterijsysteem fout gedetecteerd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery system fault detected",
         "nl": "Batterijsysteem fout gedetecteerd"
-    },
-    "hint": {
+      },
+      "hint": {
         "en": "Triggered when battery system faults are detected",
         "nl": "Geactiveerd wanneer batterijsysteem fouten worden gedetecteerd"
-    },
-    "tokens": [
+      },
+      "tokens": [
         {
-        "name": "message",
-        "type": "string",
-        "title": {
+          "name": "message",
+          "type": "string",
+          "title": {
             "en": "Battery System Fault Details",
             "nl": "Batterijsysteem Fout Details"
+          }
         }
-        }
-    ],
-    "args": []
+      ],
+      "args": []
     },
     {
-    "id": "hardware_fault_detected",
-    "title": {
+      "id": "hardware_fault_detected",
+      "title": {
         "en": "Hardware fault detected",
         "nl": "Hardware fout gedetecteerd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Hardware fault detected",
         "nl": "Hardware fout gedetecteerd"
-    },
-    "hint": {
+      },
+      "hint": {
         "en": "Triggered when hardware faults are detected",
         "nl": "Geactiveerd wanneer hardware fouten worden gedetecteerd"
-    },
-    "tokens": [
+      },
+      "tokens": [
         {
-        "name": "message",
-        "type": "string",
-        "title": {
+          "name": "message",
+          "type": "string",
+          "title": {
             "en": "Hardware Fault Details",
             "nl": "Hardware Fout Details"
+          }
         }
-        }
-    ],
-    "args": []
+      ],
+      "args": []
     },
     {
-    "id": "system_fault_detected",
-    "title": {
+      "id": "system_fault_detected",
+      "title": {
         "en": "System fault detected",
         "nl": "Systeemfout gedetecteerd"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "System fault detected",
         "nl": "Systeemfout gedetecteerd"
-    },
-    "hint": {
+      },
+      "hint": {
         "en": "Triggered when system faults are detected",
         "nl": "Geactiveerd wanneer systeemfouten worden gedetecteerd"
-    },
-    "tokens": [
+      },
+      "tokens": [
         {
-        "name": "message",
-        "type": "string",
-        "title": {
+          "name": "message",
+          "type": "string",
+          "title": {
             "en": "System Fault Details",
             "nl": "Systeemfout Details"
+          }
         }
-        }
-    ],
-    "args": []
+      ],
+      "args": []
     },
     {
-    "id": "temperature_too_high",
-    "title": {
+      "id": "temperature_too_high",
+      "title": {
         "en": "Battery temperature too high",
         "nl": "Batterijtemperatuur te hoog"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery temperature too high",
         "nl": "Batterijtemperatuur te hoog"
-    },
-    "args": [],
-    "tokens": [
+      },
+      "args": [],
+      "tokens": [
         {
-        "name": "temperature",
-        "type": "number",
-        "title": {
+          "name": "temperature",
+          "type": "number",
+          "title": {
             "en": "Temperature (°C)",
             "nl": "Temperatuur (°C)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
-    "id": "temperature_too_low",
-    "title": {
+      "id": "temperature_too_low",
+      "title": {
         "en": "Battery temperature too low",
         "nl": "Batterijtemperatuur te laag"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery temperature too low",
         "nl": "Batterijtemperatuur te laag"
-    },
-    "args": [],
-    "tokens": [
+      },
+      "args": [],
+      "tokens": [
         {
-        "name": "temperature",
-        "type": "number",
-        "title": {
+          "name": "temperature",
+          "type": "number",
+          "title": {
             "en": "Temperature (°C)",
             "nl": "Temperatuur (°C)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
       "id": "backup_mode_changed",
@@ -455,7 +455,7 @@
             "en": "Previous Operation Mode",
             "nl": "Vorige bedrijfsmodus"
           }
-        }        
+        }
       ],
       "args": [
         {
@@ -1006,113 +1006,113 @@
         }
       ]
     },
-{
-    "id": "is_charging",
-    "title": {
+    {
+      "id": "is_charging",
+      "title": {
         "en": "Battery is charging",
         "nl": "Batterij is aan het laden"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery !{{is|is not}} charging",
         "nl": "Batterij !{{is|is niet}} aan het laden"
-    },
-    "args": []
+      },
+      "args": []
     },
     {
-    "id": "is_discharging",
-    "title": {
+      "id": "is_discharging",
+      "title": {
         "en": "Battery is discharging",
         "nl": "Batterij is aan het ontladen"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery !{{is|is not}} discharging",
         "nl": "Batterij !{{is|is niet}} aan het ontladen"
-    },
-    "args": []
+      },
+      "args": []
     },
     {
-    "id": "soc_above",
-    "title": {
+      "id": "soc_above",
+      "title": {
         "en": "Battery level is above",
         "nl": "Batterijniveau is boven"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery level !{{is above|is not above}} [[percentage]]%",
         "nl": "Batterijniveau !{{is boven|is niet boven}} [[percentage]]%"
-    },
-    "args": [
+      },
+      "args": [
         {
-        "name": "percentage",
-        "type": "number",
-        "min": 0,
-        "max": 100,
-        "step": 1,
-        "title": {
+          "name": "percentage",
+          "type": "number",
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "title": {
             "en": "Percentage (%)",
             "nl": "Percentage (%)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
-    "id": "soc_below",
-    "title": {
+      "id": "soc_below",
+      "title": {
         "en": "Battery level is below",
         "nl": "Batterijniveau is onder"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery level !{{is below|is not below}} [[percentage]]%",
         "nl": "Batterijniveau !{{is onder|is niet onder}} [[percentage]]%"
-    },
-    "args": [
+      },
+      "args": [
         {
-        "name": "percentage",
-        "type": "number",
-        "min": 0,
-        "max": 100,
-        "step": 1,
-        "title": {
+          "name": "percentage",
+          "type": "number",
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "title": {
             "en": "Percentage (%)",
             "nl": "Percentage (%)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
-    "id": "has_fault",
-    "title": {
+      "id": "has_fault",
+      "title": {
         "en": "Battery has fault",
         "nl": "Batterij heeft storing"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Battery !{{has|does not have}} a fault",
         "nl": "Batterij !{{heeft|heeft geen}} storing"
-    },
-    "args": []
+      },
+      "args": []
     },
     {
-    "id": "temperature_above",
-    "title": {
+      "id": "temperature_above",
+      "title": {
         "en": "Temperature is above",
         "nl": "Temperatuur is boven"
-    },
-    "titleFormatted": {
+      },
+      "titleFormatted": {
         "en": "Temperature !{{is above|is not above}} [[temperature]]°C",
         "nl": "Temperatuur !{{is boven|is niet boven}} [[temperature]]°C"
-    },
-    "args": [
+      },
+      "args": [
         {
-        "name": "temperature",
-        "type": "number",
-        "min": -50,
-        "max": 100,
-        "step": 1,
-        "title": {
+          "name": "temperature",
+          "type": "number",
+          "min": -50,
+          "max": 100,
+          "step": 1,
+          "title": {
             "en": "Temperature (°C)",
             "nl": "Temperatuur (°C)"
+          }
         }
-        }
-    ]
+      ]
     },
     {
       "id": "max_charge_power_limit_below",
@@ -1226,7 +1226,7 @@
         }
       ]
     }
-],
+  ],
   "actions": [
     {
       "deprecated": true,
@@ -1569,6 +1569,62 @@
           "min": 12,
           "max": 30,
           "step": 1
+        }
+      ]
+    },
+    {
+      "id": "set_max_charge_power_limit",
+      "title": {
+        "en": "Set maximum charge power",
+        "nl": "Maximaal laadvermogen instellen"
+      },
+      "titleFormatted": {
+        "en": "Set maximum charge power to [[power]] W",
+        "nl": "Maximaal laadvermogen instellen op [[power]] W"
+      },
+      "hint": {
+        "en": "Persistent setting. Use only for occasional changes.",
+        "nl": "Permanente instelling. Alleen incidenteel wijzigen."
+      },
+      "args": [
+        {
+          "name": "power",
+          "type": "range",
+          "title": {
+            "en": "Power (W)",
+            "nl": "Vermogen (W)"
+          },
+          "min": 0,
+          "max": 2500,
+          "step": 50
+        }
+      ]
+    },
+    {
+      "id": "set_max_discharge_power_limit",
+      "title": {
+        "en": "Set maximum discharge power (0–800 W)",
+        "nl": "Maximaal ontlaadvermogen instellen (0–800 W)"
+      },
+      "titleFormatted": {
+        "en": "Set maximum discharge power to [[power]] W",
+        "nl": "Maximaal ontlaadvermogen instellen op [[power]] W"
+      },
+      "hint": {
+        "en": "Persistent setting. Use only for occasional mode changes.",
+        "nl": "Permanente instelling. Alleen incidenteel bij moduswisselingen."
+      },
+      "args": [
+        {
+          "name": "power",
+          "type": "range",
+          "title": {
+            "en": "Power (W)",
+            "nl": "Vermogen (W)"
+          },
+          "min": 0,
+          "max": 800,
+          "step": 50
         }
       ]
     }

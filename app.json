@@ -3626,6 +3626,72 @@
             "step": 1
           }
         ]
+      },
+      {
+        "id": "set_max_charge_power_limit",
+        "title": {
+          "en": "Set maximum charge power",
+          "nl": "Maximaal laadvermogen instellen"
+        },
+        "titleFormatted": {
+          "en": "Set maximum charge power to [[power]] W",
+          "nl": "Maximaal laadvermogen instellen op [[power]] W"
+        },
+        "hint": {
+          "en": "Persistent setting. Use only for occasional changes.",
+          "nl": "Permanente instelling. Alleen incidenteel wijzigen."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=venus"
+          },
+          {
+            "name": "power",
+            "type": "range",
+            "title": {
+              "en": "Power (W)",
+              "nl": "Vermogen (W)"
+            },
+            "min": 0,
+            "max": 2500,
+            "step": 50
+          }
+        ]
+      },
+      {
+        "id": "set_max_discharge_power_limit",
+        "title": {
+          "en": "Set maximum discharge power (0–800 W)",
+          "nl": "Maximaal ontlaadvermogen instellen (0–800 W)"
+        },
+        "titleFormatted": {
+          "en": "Set maximum discharge power to [[power]] W",
+          "nl": "Maximaal ontlaadvermogen instellen op [[power]] W"
+        },
+        "hint": {
+          "en": "Persistent setting. Use only for occasional mode changes.",
+          "nl": "Permanente instelling. Alleen incidenteel bij moduswisselingen."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=venus"
+          },
+          {
+            "name": "power",
+            "type": "range",
+            "title": {
+              "en": "Power (W)",
+              "nl": "Vermogen (W)"
+            },
+            "min": 0,
+            "max": 800,
+            "step": 50
+          }
+        ]
       }
     ]
   },
