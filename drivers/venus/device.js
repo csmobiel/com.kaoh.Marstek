@@ -237,6 +237,8 @@ class VenusBatteryDevice extends Homey.Device {
   async onSettings({ oldSettings, newSettings, changedKeys }) {
     this.log('Settings changed:', changedKeys);
 
+    if (changedKeys.some(k => ['ip','port','slave_id','poll_interval','connection_timeout','charging_cutoff_soc','discharging_cutoff_soc','retest_unsupported_registers'].includes(k))) this._gridAssertIdle();
+
     // Update settings
     this.settings = newSettings;
 
@@ -472,15 +474,20 @@ async writeDeviceName(name, config) {
 
   // Persistent power limits: only for occasional mode transitions, not regulation.
   async actionSetPersistentPowerLimit(address, capability, max, args) {
-    this._gridAssertIdle();
     const power = args.power;
     if (typeof power !== 'number' || !Number.isInteger(power) || power < 0 || power > max) {
       throw new Error('Invalid power limit: expected integer 0-' + max + ' W');
     }
     if (this.deviceVersion !== 'v3') throw new Error('Power limit action is only supported for the Venus v3 driver');
+    if (this._gridStartBusy || this._gridStopping) throw new Error('Grid control transition running');
     if (this._persistentPowerLimitBusy) throw new Error('Another power limit action is running');
     this._persistentPowerLimitBusy = true;
     try {
+      const gridActive = this._gridControl?.active;
+      if (gridActive) {
+        await this._gridWaitForIdle();
+        if (this._gridStopping) throw new Error('Grid stop requested');
+      }
       const current = await this.apiReadRegister(address, 1);
       if (!current.success || !Number.isInteger(current.uint16) || current.uint16 < 0 || current.uint16 > 2500) {
         throw new Error('Cannot verify current power limit; no write sent');
@@ -489,6 +496,8 @@ async writeDeviceName(name, config) {
         await this.setCapabilityValue(capability, power);
         return true;
       }
+      // Repeated quarterly requests are safe; actual changes require a stopped session.
+      if (gridActive) throw new Error('Stop Homey grid control before changing a power limit');
       // Allow reductions immediately. Rate-limit increases across app restarts.
       const key = 'persistent_limit_last_attempt_' + address;
       const previous = this.getStoreValue(key);
@@ -847,7 +856,8 @@ async writeDeviceName(name, config) {
 
   async pollData() {
     // Do not interleave the existing full poll with our short grid-control transaction.
-    if (this._gridTickBusy) return;
+    if (this._gridTickBusy || this._gridWaiting || this._gridStopping || this._gridStartBusy ||
+        (this._gridControl?.active && this._persistentPowerLimitBusy)) return;
     // Check if device has been deleted - don't poll if so
     if (this._isDeleted) {
       return;
@@ -969,6 +979,7 @@ async writeDeviceName(name, config) {
       // Per-cycle read counters and circuit-breaker state used by _readSafe.
       // Judged at the end of this poll to decide whether the cycle counts as a
       // partial success or a full failure.
+      this._pollYielded = false;
       this._pollReadsOk = 0;
       this._pollReadsFail = 0;
       this._pollConsecutiveFails = 0;
@@ -985,6 +996,9 @@ async writeDeviceName(name, config) {
       // Read system operation status registers
       console.log('Get system data [slave '+slaveId+']')
       await this.processSystemData(slaveId);
+
+      // An intentionally interrupted poll is not a failed/empty poll.
+      if (this._pollYielded && this._pollReadsOk === 0 && this._pollReadsFail === 0) return;
 
       // A cycle that consistently outruns the poll interval means the interval
       // is set shorter than this setup can service. The tick-skip lines already
@@ -1181,6 +1195,12 @@ async writeDeviceName(name, config) {
   // that caused it, and pollData logs the full list of registers that were
   // not read at the end of the cycle.
   async _readSafe(slaveId, address, count, label) {
+    // Yield between requests, never abandon a live Modbus transaction.
+    if (this._gridWaiting || this._gridStopping || this._gridStartBusy ||
+        (this._gridControl?.active && this._persistentPowerLimitBusy)) {
+      this._pollYielded = true;
+      return null;
+    }
     // Known not to exist on this firmware - never touch the wire again.
     if (this._registerBlocked(address)) return null;
 
@@ -1192,7 +1212,7 @@ async writeDeviceName(name, config) {
       // Retries are for a bus that is merely busy. Once a read in this cycle has
       // already failed, three attempts per register only multiplies the wait -
       // one tester dropped his timeout to 1000ms purely to escape it.
-      const retries = (this._probeMode || this._pollConsecutiveFails > 0) ? 0 : 2;
+      const retries = (this._gridControl?.active || this._probeMode || this._pollConsecutiveFails > 0) ? 0 : 2;
       const buf = await this.modbus.readHoldingRegisters(slaveId, address, count, retries);
       this._pollReadsOk++;
       this._pollConsecutiveFails = 0;
@@ -1361,7 +1381,7 @@ async writeDeviceName(name, config) {
           this.setCapabilityValue('measure_power.imported', 0).catch(this.error);
           this.setCapabilityValue('measure_power.exported', Math.abs(power_ac)).catch(this.error);
         }
-      } else {
+      } else if (!this._pollYielded) {
         this._recordACEnergy(null);
       }
 
@@ -2367,16 +2387,31 @@ async writeDeviceName(name, config) {
   async actionVerifiedStandby() {
     if (this.deviceVersion !== 'v3') throw new Error('Verified standby requires Venus V3');
     this._gridGeneration = (this._gridGeneration || 0) + 1;
-    if (this._gridControl) await this._gridControl.cancel();
-    return this._v3WithControlLock(() => this._v3VerifiedStandbyUnlocked());
+    if (this._gridStopPromise) return this._gridStopPromise;
+    this._gridStopping = true; // Set before cancellation; never expose an unowned interval.
+    const record = this._gridControl?.active === true;
+    const stop = (async () => {
+      if (this._gridControl) await this._gridControl.cancel();
+      this._gridWaiting = false;
+      await this._gridWaitForIdle(true);
+      return this._v3WithControlLock(() => this._v3VerifiedStandbyUnlocked(record));
+    })();
+    this._gridStopPromise = stop;
+    try {
+      return await stop;
+    } finally {
+      this._gridStopPromise = null;
+      this._gridStopping = false;
+    }
   }
 
-  async _v3VerifiedStandbyUnlocked() {
+  async _v3VerifiedStandbyUnlocked(record = false) {
       await this._v3ControlTransition('homey', true);
       // Confirm measured AC power AND inverter state, without rewriting registers.
       // Permit only a small residual power consistent with standby consumption.
       for (let attempt = 0; attempt < 6; attempt++) {
         const p = await this.apiReadRegister(32202, 2);
+        if (record) await this._gridRecordAC(p);
         const mode = await this._v3ReadControlRegister(35100);
         if (p.success && Number.isInteger(p.int32) && Math.abs(p.int32) <= 30 &&
             (mode === 0 || mode === 1)) {
@@ -2393,15 +2428,46 @@ async writeDeviceName(name, config) {
 
   // Opt-in: old flow cards and autonomous modes behave as before until started.
   _gridAssertIdle() {
-    if (this._gridControl?.active || this._gridStartBusy) {
+    if (this._gridControl?.active || this._gridStartBusy || this._gridStopping) {
       throw new Error('Homey grid control active; use verified standby before other controls');
     }
+  }
+
+  // Give a pending control operation priority over new background polls.
+  // Timeout reports failure instead of issuing concurrent Modbus requests.
+  async _gridWaitForIdle(waitForLimit = false) {
+    for (let i = 0; i < 80; i++) {
+      if (!this._pollInFlight && !this._gridTickBusy && !this._v3ControlTransitionBusy &&
+          !this._gridDiagnosticBusy && (!waitForLimit || !this._persistentPowerLimitBusy)) return;
+      if (this._isDeleted) throw new Error('Device unavailable');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error('Modbus busy; standby or limit change not confirmed');
+  }
+
+  async _gridWithDiagnostic(fn) {
+    this._gridAssertIdle();
+    this._gridDiagnosticBusy = (this._gridDiagnosticBusy || 0) + 1;
+    try { return await fn(); }
+    finally { this._gridDiagnosticBusy--; }
+  }
+
+  async _gridRecordAC(ac) {
+    if (!ac.success || !Number.isInteger(ac.int32) || Math.abs(ac.int32) > 4000) {
+      this._recordACEnergy(null);
+      throw new Error('Missing or invalid measured battery power');
+    }
+    const watts = -ac.int32 || 0;
+    this._recordACEnergy(watts);
+    await this.setCapabilityValue('measure_power', watts);
+    await this.setCapabilityValue('measure_power.imported', Math.max(0, watts));
+    await this.setCapabilityValue('measure_power.exported', Math.max(0, -watts));
   }
 
   async actionSetHomeyGridControl(args) {
     if (this.deviceVersion !== 'v3' || this._isDeleted) throw new Error('Homey grid control requires Venus V3');
     const request = validateRequest(args.mode, args.p1_ip, args.valid_until, Date.now());
-    if (this._gridStartBusy) throw new Error('Grid control start already running');
+    if (this._gridStartBusy || this._gridStopping || this._persistentPowerLimitBusy) throw new Error('Grid control transition already running');
     if (this._gridControl?.refresh(request)) return true;
     this._gridStartBusy = true;
     try {
@@ -2432,14 +2498,17 @@ async writeDeviceName(name, config) {
 
   async _gridRun(session, isCurrent) {
     if (this._isDeleted || !isCurrent()) return 'done';
-    if (this._pollInFlight || this._gridTickBusy || this._v3ControlTransitionBusy || this._persistentPowerLimitBusy) return 'busy';
+    if (this._pollInFlight) { this._gridWaiting = true; return 'busy'; }
+    if (this._gridTickBusy || this._v3ControlTransitionBusy || this._persistentPowerLimitBusy || this._gridDiagnosticBusy || this._gridStopping) return 'busy';
     this._gridTickBusy = true;
+    this._gridWaiting = false;
     try {
       return await this._v3WithControlLock(async () => {
         if (!isCurrent()) return 'done';
         if (session.needsStop || Date.now() >= session.validUntil) {
-          await this._v3VerifiedStandbyUnlocked();
+          await this._v3VerifiedStandbyUnlocked(true);
           session.lastTarget = 0;
+          session.missingOutputCount = 0;
           session.needsStop = false;
           return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
         }
@@ -2459,17 +2528,25 @@ async writeDeviceName(name, config) {
           const soc = await this._v3ReadControlRegister(32104);
           const ac = await this.apiReadRegister(32202, 2);
           const acAt = Date.now();
-          if (!ac.success || !Number.isInteger(ac.int32)) throw new Error('Missing measured battery power');
+          await this._gridRecordAC(ac);
           validateActual(session.mode, session.lastTarget, -ac.int32, limit);
           hardwareFault = false; // P1-only errors may recover without a new planner decision.
           const p1 = await readP1(session.ip, http);
           if (Math.abs(p1.at - acAt) > 7000) throw new Error('P1 and battery samples not aligned');
           const target = computeTarget({mode:session.mode,gridW:p1.gridW,batteryW:-ac.int32,soc,limit});
+          // Allow inverter start-up, but do not indefinitely trust a nonzero command with no output.
+          hardwareFault = true;
+          if (Math.abs(session.lastTarget) >= 100 && Math.abs(target) >= 100 && Math.abs(ac.int32) < 30) {
+            session.missingOutputCount = (session.missingOutputCount || 0) + 1;
+            if (session.missingOutputCount >= 3) throw new Error('Requested battery power not delivered');
+          } else session.missingOutputCount = 0;
+          hardwareFault = false;
           if (!isCurrent()) return 'done';
           if (Date.now() >= session.validUntil) {
             session.needsStop = true;
-            await this._v3VerifiedStandbyUnlocked();
+            await this._v3VerifiedStandbyUnlocked(true);
             session.lastTarget = 0;
+          session.missingOutputCount = 0;
             session.needsStop = false;
             return 'done';
           }
@@ -2482,8 +2559,9 @@ async writeDeviceName(name, config) {
           session.needsStop = true;
           session.abortAfterStop = hardwareFault;
           // Even if a write failed ambiguously, do not resume until actual standby is confirmed.
-          await this._v3VerifiedStandbyUnlocked();
+          await this._v3VerifiedStandbyUnlocked(true);
           session.lastTarget = 0;
+          session.missingOutputCount = 0;
           session.needsStop = false;
           this.error('Homey grid control stopped for invalid data:', error.message);
           return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
@@ -2496,7 +2574,7 @@ async writeDeviceName(name, config) {
 
   async _gridApplyTarget(session, target) {
     if (target === 0) {
-      await this._v3VerifiedStandbyUnlocked();
+      await this._v3VerifiedStandbyUnlocked(true);
     } else {
       // Only volatile setpoint registers here. Neutralize sticky SOC force
       // before enabling a new force direction; never touch 44002/44003 in this loop.
@@ -2514,6 +2592,7 @@ async writeDeviceName(name, config) {
       await this.setCapabilityValue('onoff', true);
     }
     session.lastTarget = target;
+    if (target === 0) session.missingOutputCount = 0;
   }
 
   async onCapabilityTargetPower(value, opts = {}) {

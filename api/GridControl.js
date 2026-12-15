@@ -110,7 +110,7 @@ class GridControl {
       if(this.inFlight===p)this.inFlight=null;
       if(this.session===s){
         if(result==='done')this.session=null;
-        else this._schedule(s,result==='busy'?250:Math.max(0,10000-(this.now()-started)));
+        else this._schedule(s,result==='busy'?250:Math.max(1000,10000-(this.now()-started)));
       }
     }
   }

@@ -146,7 +146,7 @@ module.exports = class MyMarstekBatteryApp extends Homey.App {
       throw new Error('Device not found');
     }
     try {
-      return await device.apiReadRegister(address, count);
+      return await (device._gridWithDiagnostic ? device._gridWithDiagnostic(() => device.apiReadRegister(address, count)) : device.apiReadRegister(address, count));
     } catch (error) {
       this.error('Error reading register:', error);
       return { success: false, error: error.message };
@@ -163,7 +163,7 @@ module.exports = class MyMarstekBatteryApp extends Homey.App {
       throw new Error('Device not found');
     }
     try {
-      return await device.apiWriteRegister(address, value);
+      return await (device._gridWithDiagnostic ? device._gridWithDiagnostic(() => device.apiWriteRegister(address, value)) : device.apiWriteRegister(address, value));
     } catch (error) {
       this.error('Error writing register:', error);
       return { success: false, error: error.message };
@@ -180,7 +180,7 @@ module.exports = class MyMarstekBatteryApp extends Homey.App {
       throw new Error('Device not found');
     }
     try {
-      return await device.apiPollState();
+      return await (device._gridWithDiagnostic ? device._gridWithDiagnostic(() => device.apiPollState()) : device.apiPollState());
     } catch (error) {
       this.error('Error polling device state:', error);
       return { success: false, error: error.message };

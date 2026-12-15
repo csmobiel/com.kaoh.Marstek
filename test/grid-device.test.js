@@ -28,7 +28,8 @@ function fixture(mode='NOM'){
   d.deviceVersion='v3';
   d.getCapabilityValue=k=>caps[k];
   d.setCapabilityValue=async(k,v)=>{caps[k]=v;};
-  d.error=()=>{};
+  d.error=()=>{};d.log=()=>{};d.settings={poll_interval:5000};
+  d._recordACEnergy=w=>{(f.samples ||= []).push(w);};
   d.apiReadRegister=async(address)=>{
     if(address===32202)return {success:true,int32:-f.battery};
     if(address===35100)return {success:true,uint16:f.battery>0?2:f.battery<0?3:1};
@@ -94,4 +95,40 @@ test('real driver methods: reject invalid limit before arming, then arm and refr
   f.regs.set(44003,800);await f.d.actionSetHomeyGridControl(args);assert.equal(started.mode,'NOM');
   f.d._gridControl.refresh=()=>true;const n=f.writes.length;
   await f.d.actionSetHomeyGridControl(args);assert.equal(f.writes.length,n);
+});
+
+test('regression: same persistent limit verified without write, change blocked while active',async()=>{
+ const f=fixture();f.d._gridControl={active:true};
+ assert.equal(await f.d.actionSetPersistentPowerLimit(44003,'max_discharge_power_limit',800,{power:800}),true);
+ assert.equal(f.writes.length,0);
+ await assert.rejects(f.d.actionSetPersistentPowerLimit(44003,'max_discharge_power_limit',800,{power:0}));
+ assert.equal(f.writes.length,0);
+});
+test('regression: AC energy uses real power samples and zero at stop',async()=>{
+ const f=fixture();await f.step();await f.step();f.house=0;await f.step();
+ assert.ok(f.samples.includes(-800));assert.equal(f.samples.at(-1),0);
+ assert.equal(f.caps.measure_power,0);assert.equal(f.caps['measure_power.exported'],0);
+});
+test('regression: standby blocks other commands and waits for poll to end',async()=>{
+ const f=fixture();let release;f.d._gridControl={active:true,cancel:async function(){this.active=false;await new Promise(r=>release=r);}};
+ await f.step();f.d._pollInFlight=true;
+ const stop=f.d.actionVerifiedStandby();assert.throws(()=>f.d._gridAssertIdle());
+ release();await Promise.resolve();assert.equal(f.battery,-800);
+ f.d._pollInFlight=false;await stop;assert.equal(f.battery,0);assert.doesNotThrow(()=>f.d._gridAssertIdle());
+});
+test('regression: missing output for three samples aborts session',async()=>{
+ const f=fixture();await f.step();f.battery=0;
+ assert.equal(await f.step(),'ok');assert.equal(await f.step(),'ok');
+ assert.equal(await f.step(),'done');assert.equal(f.regs.get(42010),0);
+});
+test('regression: grid priority interrupts ordinary poll between reads and expiry stops',async()=>{
+ const f=fixture();await f.step();f.session.validUntil=Date.now()-1;f.d._pollInFlight=true;
+ assert.equal(await f.step(),'busy');assert.equal(f.d._gridWaiting,true);
+ assert.equal(await f.d._readSafe(1,32202,2,'AC'),null);assert.equal(f.d._pollYielded,true);
+ f.d._pollInFlight=false;assert.equal(await f.step(),'done');assert.equal(f.battery,0);
+ assert.equal(f.d._gridWaiting,false);
+});
+test('regression: diagnostic access blocked during active session',async()=>{
+ const f=fixture();f.d._gridControl={active:true};let called=false;
+ await assert.rejects(f.d._gridWithDiagnostic(async()=>{called=true;}));assert.equal(called,false);
 });
