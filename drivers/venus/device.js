@@ -18,7 +18,7 @@ class VenusBatteryDevice extends Homey.Device {
     this.settings = this.getSettings();
 
     // Initialize Modbus client
-    this.modbus = new ModbusClient();
+    this.modbus = new ModbusClient({serializeRequests: true});
 
     // Apply connection timeout setting to ModbusClient
     if (this.settings.connection_timeout) {
@@ -380,19 +380,23 @@ async writeDeviceName(name, config) {
   }
 
   setupModbusHandlers() {
-    this.modbus.on('connect', () => {
+    const client = this.modbus;
+    client.on('connect', () => {
+      if (this.modbus !== client || this._isDeleted) return;
       this._setAvailableSafe();
       this.consecutiveErrors = 0; // Reset error counter on successful connection
       this.log('Connected to Modbus device');
-      this.processDeviceStaticInfo(this.settings.slave_id || 1);
+      this._staticInfoPending = true; // Static reads belong to the owned poll.
     });
 
-    this.modbus.on('error', (error) => {
+    client.on('error', (error) => {
+      if (this.modbus !== client || this._isDeleted) return;
       this.log('Modbus connection error:', error.message);
       // Don't immediately mark unavailable - let polling error handling decide
     });
 
-    this.modbus.on('close', () => {
+    client.on('close', () => {
+      if (this.modbus !== client || this._isDeleted) return;
       this.log('Modbus connection closed - will attempt reconnection');
     });
   }
@@ -484,10 +488,8 @@ async writeDeviceName(name, config) {
     this._persistentPowerLimitBusy = true;
     try {
       const gridActive = this._gridControl?.active;
-      if (gridActive) {
-        await this._gridWaitForIdle();
-        if (this._gridStopping) throw new Error('Grid stop requested');
-      }
+      await this._gridWaitForIdle();
+      if (this._gridStopping) throw new Error('Grid stop requested');
       const current = await this.apiReadRegister(address, 1);
       if (!current.success || !Number.isInteger(current.uint16) || current.uint16 < 0 || current.uint16 > 2500) {
         throw new Error('Cannot verify current power limit; no write sent');
@@ -680,17 +682,17 @@ async writeDeviceName(name, config) {
   }
 
   //Update info that does not change often, we do this on device init, if you whant new data, just restart the app
-  async processDeviceStaticInfo(slaveId)
+  async processDeviceStaticInfo(slaveId, generation)
   {
     try{
       // Battery total energy, this is the capacity of the device, not chaning (0.001kwh resolution)
-      const reg_energy = await this._readStaticSafe(slaveId, 32105, 1, 'battery capacity');
+      const reg_energy = await this._readStaticSafe(slaveId, 32105, 1, 'battery capacity', generation);
       if (!reg_energy) {
         throw new Error('Register 32105 (battery capacity) is refused by this firmware - the device cannot be driven without it');
       }
       this.batteryCapacity = ModbusClient.bufferToUint16(Buffer.concat(reg_energy)) * 0.001; // Now in kwh
 
-      const reg_device_name = await this._readStaticSafe(slaveId, 31000, 10, 'device name');
+      const reg_device_name = await this._readStaticSafe(slaveId, 31000, 10, 'device name', generation);
       if (!reg_device_name) {
         throw new Error('Register 31000 (device name) is refused by this firmware - cannot identify this device');
       }
@@ -749,14 +751,14 @@ async writeDeviceName(name, config) {
       });
       //We only manage these from Homey since the Marstek app does not allow to control these
       //Force charge power
-      const reg_forcecharge = await this._readStaticSafe(slaveId, 42020, 1, 'force charge power');
+      const reg_forcecharge = await this._readStaticSafe(slaveId, 42020, 1, 'force charge power', generation);
       if (reg_forcecharge) {
         const force_charge = ModbusClient.bufferToUint16(Buffer.concat(reg_forcecharge));
         console.log('current charge power forced setting :'+force_charge);
         this.setCapabilityValue('force_charge_power', force_charge).catch(this.error);
       }
       //Force discharge power
-      const reg_forcedischarge = await this._readStaticSafe(slaveId, 42021, 1, 'force discharge power');
+      const reg_forcedischarge = await this._readStaticSafe(slaveId, 42021, 1, 'force discharge power', generation);
       if (reg_forcedischarge) {
         const force_discharge = ModbusClient.bufferToUint16(Buffer.concat(reg_forcedischarge));
         console.log('current discharge power forced setting :'+force_discharge);
@@ -770,7 +772,7 @@ async writeDeviceName(name, config) {
       // data; from the next cycle on they are skipped entirely.
 
       // Read charging cutoff SOC (register 44000) - resolution 0.1%
-      const reg_charging_cutoff = await this._readStaticSafe(slaveId, 44000, 1, 'charging cutoff SOC');
+      const reg_charging_cutoff = await this._readStaticSafe(slaveId, 44000, 1, 'charging cutoff SOC', generation);
       if (reg_charging_cutoff) {
         const charging_cutoff_raw = ModbusClient.bufferToUint16(Buffer.concat(reg_charging_cutoff));
         const charging_cutoff_soc = charging_cutoff_raw * 0.1;
@@ -779,7 +781,7 @@ async writeDeviceName(name, config) {
       }
 
       // Read discharging cutoff SOC (register 44001) - resolution 0.1%
-      const reg_discharging_cutoff = await this._readStaticSafe(slaveId, 44001, 1, 'discharging cutoff SOC');
+      const reg_discharging_cutoff = await this._readStaticSafe(slaveId, 44001, 1, 'discharging cutoff SOC', generation);
       if (reg_discharging_cutoff) {
         const discharging_cutoff_raw = ModbusClient.bufferToUint16(Buffer.concat(reg_discharging_cutoff));
         const discharging_cutoff_soc = discharging_cutoff_raw * 0.1;
@@ -791,11 +793,14 @@ async writeDeviceName(name, config) {
       // the refusal makes the device deaf for the rest of the session. Reading
       // it here means that only ever costs us the firmware label itself, never
       // the values above.
-      const firmwareRaw = await this._readFirmwareOnce(slaveId);
+      const firmwareRaw = await this._readFirmwareOnce(slaveId, generation);
+      this._assertPollCurrent(generation);
       this._setSettingsSafe({
         'firmware': firmwareRaw === null ? 'xxx' : firmwareRaw.toString(),
       });
     } catch (error) {
+      if (generation !== undefined && generation !== this._pollGeneration) return;
+      if (this._pollShouldYield()) { this._staticInfoPending = true; return; }
       this.log('Device static info error:', error);
       this._setUnavailableSafe(`Retrieval of static info failed: ${error.message}`);
     }
@@ -811,7 +816,8 @@ async writeDeviceName(name, config) {
   //
   // So: one attempt, no retries, cached for this run, and once a device has
   // refused it we remember that in the store and never ask again.
-  async _readFirmwareOnce(slaveId) {
+  async _readFirmwareOnce(slaveId, generation) {
+    this._assertPollCurrent(generation);
     if (this._firmwareRaw !== undefined) return this._firmwareRaw;
 
     // The 1.5.13 flag predates the generic unsupported-register list; honour it
@@ -835,13 +841,17 @@ async writeDeviceName(name, config) {
     // discovery reconnect gives us a fresh session, on which the next attempt
     // skips straight to the candidate that has not been retired yet.
     for (const [address, label] of [[31101, 'firmware version'], [30200, 'firmware version (EMS)']]) {
+      this._assertPollCurrent(generation);
+      if (this._pollShouldYield()) { this._staticInfoPending = true; return null; }
       if (this._registerBlocked(address)) continue;
       try {
         const reg = await this.modbus.readHoldingRegisters(slaveId, address, 1, 0);
+        this._assertPollCurrent(generation);
         this._firmwareRaw = ModbusClient.bufferToUint16(Buffer.concat(reg));
         this.log(`Firmware version read from register ${address}: ${this._firmwareRaw}`);
         return this._firmwareRaw;
       } catch (error) {
+        this._assertPollCurrent(generation);
         await this._markRegisterUnsupported(address, label, error);
         if (address === 31101) {
           this.setStoreValue('firmware_register_unsupported', true).catch(() => {});
@@ -856,8 +866,9 @@ async writeDeviceName(name, config) {
 
   async pollData() {
     // Do not interleave the existing full poll with our short grid-control transaction.
-    if (this._gridTickBusy || this._gridWaiting || this._gridStopping || this._gridStartBusy ||
-        (this._gridControl?.active && this._persistentPowerLimitBusy)) return;
+    if (this._isDeleted) return;
+    if (this._pollInFlight) await this._recoverStalledPoll();
+    if (this._gridTickBusy || this._pollShouldYield() || this._pollRecovering) return;
     // Check if device has been deleted - don't poll if so
     if (this._isDeleted) {
       return;
@@ -884,7 +895,7 @@ async writeDeviceName(name, config) {
         this.log(`[poll] Tick skipped: previous cycle still running after ${stalledFor}ms (${this._pollSkippedTicks} tick(s) skipped so far)`);
         return;
       }
-      this.log(`[poll] Previous cycle has been stuck for ${stalledFor}ms (limit ${stallLimit}ms) after ${this._pollSkippedTicks} skipped tick(s) - abandoning it and starting a fresh cycle.`);
+      return; // Only _recoverStalledPoll may retire a stalled poll.
     }
 
     // Coalesced rather than ++: an undefined counter would make this NaN, and
@@ -925,6 +936,7 @@ async writeDeviceName(name, config) {
         this._emptyCyclesBeforeReconnect = Math.min(this._emptyCyclesBeforeReconnect * 2, this.EMPTY_CYCLES_MAX);
         await this.disconnectModbus();
       }
+      if (generation !== this._pollGeneration) return;
 
       // A refused port must not be retried at poll cadence. Say so periodically
       // though: a silent skip meant a device in backoff produced no log output
@@ -941,7 +953,9 @@ async writeDeviceName(name, config) {
         return;
       }
 
-      if (!await this.connectModbus()) {
+      const connected = await this.connectModbus();
+      if (generation !== this._pollGeneration) return;
+      if (!connected) {
         this.consecutiveErrors++;
         const err = this.modbus.lastConnectError;
         const reason = (err && err.message) ? err.message : 'unknown';
@@ -976,6 +990,11 @@ async writeDeviceName(name, config) {
       this._lastConnectLogAt = 0;
 
       const slaveId = this.settings.slave_id || 1;
+      if (this._staticInfoPending && !this._pollShouldYield()) {
+        this._staticInfoPending = false;
+        await this.processDeviceStaticInfo(slaveId, generation);
+        if (generation !== this._pollGeneration) return;
+      }
       // Per-cycle read counters and circuit-breaker state used by _readSafe.
       // Judged at the end of this poll to decide whether the cycle counts as a
       // partial success or a full failure.
@@ -988,14 +1007,17 @@ async writeDeviceName(name, config) {
       console.log('Attempt to read registers for slave device ['+slaveId+']')
       // Read battery status registers (example addresses based on typical battery systems)
       console.log('Get battery data [slave '+slaveId+']')
-      await this.processBatteryState(slaveId);
+      await this.processBatteryState(slaveId, generation);
+      if (generation !== this._pollGeneration) return;
 
       console.log('Get battery health [slave '+slaveId+']')
-      await this.processBatteryHealth(slaveId);
+      await this.processBatteryHealth(slaveId, generation);
+      if (generation !== this._pollGeneration) return;
 
       // Read system operation status registers
       console.log('Get system data [slave '+slaveId+']')
-      await this.processSystemData(slaveId);
+      await this.processSystemData(slaveId, generation);
+      if (generation !== this._pollGeneration) return;
 
       // An intentionally interrupted poll is not a failed/empty poll.
       if (this._pollYielded && this._pollReadsOk === 0 && this._pollReadsFail === 0) return;
@@ -1074,6 +1096,7 @@ async writeDeviceName(name, config) {
       }
 
     } catch (error) {
+      if (generation !== this._pollGeneration) return;
       this.consecutiveErrors++;
       this.log(`Polling error (${this.consecutiveErrors} consecutive, alarm threshold ${this.maxConsecutiveErrors}): ${error.message}`);
 
@@ -1194,10 +1217,51 @@ async writeDeviceName(name, config) {
   // Every skip is accounted for: the trip is logged once with the register
   // that caused it, and pollData logs the full list of registers that were
   // not read at the end of the cycle.
-  async _readSafe(slaveId, address, count, label) {
-    // Yield between requests, never abandon a live Modbus transaction.
-    if (this._gridWaiting || this._gridStopping || this._gridStartBusy ||
-        (this._gridControl?.active && this._persistentPowerLimitBusy)) {
+  _pollShouldYield() {
+    return this._gridWaiting || this._gridStopping || this._gridStartBusy ||
+      this._persistentPowerLimitBusy || this._gridDiagnosticBusy;
+  }
+
+  _assertPollCurrent(generation) {
+    if (generation !== undefined && generation !== this._pollGeneration) throw new Error('Abandoned poll');
+    if (this._isDeleted) throw new Error('Device unavailable');
+  }
+
+  // Invalidate the old poll and retire its transport before permitting new I/O.
+  async _recoverStalledPoll(priority = this._pollShouldYield()) {
+    if (this._pollRecovering) return this._pollRecovering;
+    if (!this._pollInFlight) return false;
+    const timeout = this.settings?.connection_timeout || 5000;
+    const limit = priority ? Math.max(15000, timeout * 3 + 1000) :
+      Math.max(90000, (this.settings?.poll_interval || 5000) * 6);
+    if (!Number.isFinite(this._pollStartedAt) || Date.now() - this._pollStartedAt < limit) return false;
+    const old = this.modbus;
+    const generation = this._pollGeneration = (this._pollGeneration || 0) + 1;
+    this._recordACEnergy(null);
+    this.log('[poll] Retiring stalled Modbus transport before recovery');
+    const recover = (async () => {
+      await old.retire();
+      if (this._isDeleted) return false;
+      this.modbus = new ModbusClient({serializeRequests: true});
+      if (this.settings?.connection_timeout) this.modbus.setConnectionTimeout(this.settings.connection_timeout);
+      this.setupModbusHandlers();
+      this._staticInfoPending = true;
+      this._pendingReconnect = false;
+      this._pendingRecoveryReconnect = false;
+      this._connectBackoffUntil = 0;
+      this._pollInFlight = false;
+      this._pollStartedAt = 0;
+      this._lastPollRecoveryGeneration = generation;
+      return true;
+    })();
+    this._pollRecovering = recover;
+    try { return await recover; }
+    finally { this._pollRecovering = null; }
+  }
+
+  async _readSafe(slaveId, address, count, label, generation) {
+    this._assertPollCurrent(generation);
+    if (this._pollShouldYield()) {
       this._pollYielded = true;
       return null;
     }
@@ -1214,6 +1278,7 @@ async writeDeviceName(name, config) {
       // one tester dropped his timeout to 1000ms purely to escape it.
       const retries = (this._gridControl?.active || this._probeMode || this._pollConsecutiveFails > 0) ? 0 : 2;
       const buf = await this.modbus.readHoldingRegisters(slaveId, address, count, retries);
+      this._assertPollCurrent(generation);
       this._pollReadsOk++;
       this._pollConsecutiveFails = 0;
       if (this._probeMode) {
@@ -1222,6 +1287,7 @@ async writeDeviceName(name, config) {
       }
       return buf;
     } catch (err) {
+      this._assertPollCurrent(generation);
       this._pollReadsFail++;
       // A protocol exception is not a bus failure - the device answered, it
       // just refuses this register. It must therefore NOT count toward the
@@ -1281,11 +1347,16 @@ async writeDeviceName(name, config) {
   // and reported as null so the rest of the static info still loads; anything
   // else (a timeout, a dead socket) still propagates, because that genuinely
   // means we could not talk to the device.
-  async _readStaticSafe(slaveId, address, count, label) {
+  async _readStaticSafe(slaveId, address, count, label, generation) {
+    this._assertPollCurrent(generation);
+    if (this._pollShouldYield()) { this._staticInfoPending = true; throw new Error('Static poll yielded'); }
     if (this._registerBlocked(address)) return null;
     try {
-      return await this.modbus.readHoldingRegisters(slaveId, address, count);
+      const value = await this.modbus.readHoldingRegisters(slaveId, address, count, this._gridControl?.active ? 0 : 2);
+      this._assertPollCurrent(generation);
+      return value;
     } catch (err) {
+      this._assertPollCurrent(generation);
       if (ModbusClient.isProtocolException(err)) {
         await this._markRegisterUnsupported(address, label, err);
         return null;
@@ -1348,17 +1419,17 @@ async writeDeviceName(name, config) {
     }
   }
 
-  async processBatteryState(slaveId) {
+  async processBatteryState(slaveId, generation) {
     try {
       // AC Output voltage (0.1V resolution)
-      const reg_voltage_ac = await this._readSafe(slaveId, 32200, 1, 'AC voltage');
+      const reg_voltage_ac = await this._readSafe(slaveId, 32200, 1, 'AC voltage', generation);
       if (reg_voltage_ac) {
         const voltage_ac = ModbusClient.bufferToUint16(Buffer.concat(reg_voltage_ac)) * 0.1;
         this.setCapabilityValue('measure_voltage', voltage_ac).catch(this.error);
       }
 
       // AC Output current (0.1A resolution, signed) - V3 devices use different scaling
-      const reg_current_ac = await this._readSafe(slaveId, 32201, 1, 'AC current');
+      const reg_current_ac = await this._readSafe(slaveId, 32201, 1, 'AC current', generation);
       if (reg_current_ac) {
         const current_ac_raw = ModbusClient.bufferToInt16(Buffer.concat(reg_current_ac));
         const current_ac = this.deviceVersion === 'v3'
@@ -1368,7 +1439,7 @@ async writeDeviceName(name, config) {
       }
 
       // AC power output, main interaction between the house and the ESS
-      const reg_power_ac = await this._readSafe(slaveId, 32202, 2, 'AC power');
+      const reg_power_ac = await this._readSafe(slaveId, 32202, 2, 'AC power', generation);
       if (reg_power_ac) {
         const power_ac = ModbusClient.bufferToInt32(Buffer.concat(reg_power_ac));
         // Homey convention: inverted sign
@@ -1386,7 +1457,7 @@ async writeDeviceName(name, config) {
       }
 
       // State of Charge (1% resolution)
-      const reg_soc = await this._readSafe(slaveId, 32104, 1, 'SOC');
+      const reg_soc = await this._readSafe(slaveId, 32104, 1, 'SOC', generation);
       if (reg_soc) {
         const soc = ModbusClient.bufferToUint16(Buffer.concat(reg_soc));
         this.setCapabilityValue('measure_battery', soc).catch(this.error);
@@ -1396,21 +1467,21 @@ async writeDeviceName(name, config) {
       }
 
       // Battery power (internal pre-inverter, 1W resolution, signed)
-      const reg_power = await this._readSafe(slaveId, 32102, 2, 'battery power');
+      const reg_power = await this._readSafe(slaveId, 32102, 2, 'battery power', generation);
       if (reg_power) {
         const power = ModbusClient.bufferToInt32(Buffer.concat(reg_power));
         this.setCapabilityValue('measure_power.battery', power).catch(this.error);
       }
 
       // Battery voltage (0.1V resolution)
-      const reg_voltage = await this._readSafe(slaveId, 32100, 1, 'battery voltage');
+      const reg_voltage = await this._readSafe(slaveId, 32100, 1, 'battery voltage', generation);
       if (reg_voltage) {
         const voltage = ModbusClient.bufferToUint16(Buffer.concat(reg_voltage)) * 0.01;
         this.setCapabilityValue('measure_voltage.battery', voltage).catch(this.error);
       }
 
       // Battery current (signed) - V3 devices use different scaling
-      const reg_current = await this._readSafe(slaveId, 32101, 1, 'battery current');
+      const reg_current = await this._readSafe(slaveId, 32101, 1, 'battery current', generation);
       if (reg_current) {
         const current_raw = ModbusClient.bufferToInt16(Buffer.concat(reg_current));
         const current = this.deviceVersion === 'v3'
@@ -1424,24 +1495,24 @@ async writeDeviceName(name, config) {
     }
   }
 
-  async processBatteryHealth(slaveId) {
+  async processBatteryHealth(slaveId, generation) {
     try {
       // Internal Temperature
-      const reg_temp_int = await this._readSafe(slaveId, 35000, 1, 'internal temperature');
+      const reg_temp_int = await this._readSafe(slaveId, 35000, 1, 'internal temperature', generation);
       if (reg_temp_int) {
         const temp_int = ModbusClient.bufferToInt16(Buffer.concat(reg_temp_int)) * 0.1;
         this.setCapabilityValue('measure_temperature', temp_int).catch(this.error);
       }
 
       // MOS1 temperature
-      const reg_temp_mos1 = await this._readSafe(slaveId, 35001, 1, 'MOS1 temperature');
+      const reg_temp_mos1 = await this._readSafe(slaveId, 35001, 1, 'MOS1 temperature', generation);
       if (reg_temp_mos1) {
         const temp_mos1 = ModbusClient.bufferToInt16(Buffer.concat(reg_temp_mos1)) * 0.1;
         this.setCapabilityValue('measure_temperature.mos1', temp_mos1).catch(this.error);
       }
 
       // MOS2 temperature
-      const reg_temp_mos2 = await this._readSafe(slaveId, 35002, 1, 'MOS2 temperature');
+      const reg_temp_mos2 = await this._readSafe(slaveId, 35002, 1, 'MOS2 temperature', generation);
       if (reg_temp_mos2) {
         const temp_mos2 = ModbusClient.bufferToInt16(Buffer.concat(reg_temp_mos2)) * 0.1;
         this.setCapabilityValue('measure_temperature.mos2', temp_mos2).catch(this.error);
@@ -1449,26 +1520,26 @@ async writeDeviceName(name, config) {
 
       // Process alarm and fault codes, but they don't seem to work for v3
       if (this.deviceVersion !== 'v3') {
-        await this.processAlarmCodes(slaveId);
+        await this.processAlarmCodes(slaveId, generation);
       }
     } catch (error) {
       this.log('Error processing battery health:', error);
     }
   }
 
-  async processSystemData(slaveId) {
+  async processSystemData(slaveId, generation) {
 
     try {
 
       // Battery total charging energy (0.001kwh resolution)
-      const reg_total_charge_energy = await this._readSafe(slaveId, 33000, 2, 'total charge energy');
+      const reg_total_charge_energy = await this._readSafe(slaveId, 33000, 2, 'total charge energy', generation);
       if (reg_total_charge_energy) {
         const total_charge_energy = ModbusClient.bufferToUint32(Buffer.concat(reg_total_charge_energy)) * 0.01;
         this.setCapabilityValue('meter_power.imported', total_charge_energy).catch(this.error);
       }
 
       // Battery total discharge energy (0.001kwh resolution)
-      const reg_total_discharge_energy = await this._readSafe(slaveId, 33002, 2, 'total discharge energy');
+      const reg_total_discharge_energy = await this._readSafe(slaveId, 33002, 2, 'total discharge energy', generation);
       if (reg_total_discharge_energy) {
         const total_discharge_energy = ModbusClient.bufferToInt32(Buffer.concat(reg_total_discharge_energy)) * 0.01;
         this.setCapabilityValue('meter_power.exported', total_discharge_energy).catch(this.error);
@@ -1477,7 +1548,7 @@ async writeDeviceName(name, config) {
       // Inverter state. modeStr is exposed to the derivation blocks below so
       // they only run when this cycle's read succeeded.
       let modeStr;
-      const reg_inverter_state = await this._readSafe(slaveId, 35100, 1, 'inverter state');
+      const reg_inverter_state = await this._readSafe(slaveId, 35100, 1, 'inverter state', generation);
       if (reg_inverter_state) {
         const inverter_state = ModbusClient.bufferToUint16(Buffer.concat(reg_inverter_state));
         this.log('Device inverstate: ' + inverter_state);
@@ -1503,7 +1574,7 @@ async writeDeviceName(name, config) {
       // and onoff derivations below.
       let forceModeStr;
       let displayForceMode;
-      const reg_force_mode = await this._readSafe(slaveId, 42010, 1, 'force mode');
+      const reg_force_mode = await this._readSafe(slaveId, 42010, 1, 'force mode', generation);
       if (reg_force_mode) {
         const force_mode = ModbusClient.bufferToUint16(Buffer.concat(reg_force_mode));
         forceModeStr = this.driver.FORCE_MODES[force_mode];
@@ -1531,8 +1602,8 @@ async writeDeviceName(name, config) {
       // number overrides work_mode to control_mode. If either read fails we
       // can't derive a trustworthy work mode so we skip the block.
       let workModeStr;
-      const reg_work_mode = await this._readSafe(slaveId, 43000, 1, 'work mode');
-      const reg_force_mode_state = await this._readSafe(slaveId, 42000, 1, 'force mode state');
+      const reg_work_mode = await this._readSafe(slaveId, 43000, 1, 'work mode', generation);
+      const reg_force_mode_state = await this._readSafe(slaveId, 42000, 1, 'force mode state', generation);
       if (reg_work_mode && reg_force_mode_state) {
         let work_mode = ModbusClient.bufferToUint16(Buffer.concat(reg_work_mode));
         const force_mode_state = ModbusClient.bufferToUint16(Buffer.concat(reg_force_mode_state));
@@ -1610,7 +1681,7 @@ async writeDeviceName(name, config) {
       }
 
       // Force SOC target
-      const reg_force_soc = await this._readSafe(slaveId, 42011, 1, 'force SOC target');
+      const reg_force_soc = await this._readSafe(slaveId, 42011, 1, 'force SOC target', generation);
       if (reg_force_soc) {
         const force_soc = ModbusClient.bufferToUint16(Buffer.concat(reg_force_soc));
         console.log('Force charge target: ' + force_soc + '%');
@@ -1621,7 +1692,7 @@ async writeDeviceName(name, config) {
       }
 
       // Backup mode
-      const reg_backup_mode = await this._readSafe(slaveId, 41200, 1, 'backup mode');
+      const reg_backup_mode = await this._readSafe(slaveId, 41200, 1, 'backup mode', generation);
       if (reg_backup_mode) {
         const backup_mode = ModbusClient.bufferToUint16(Buffer.concat(reg_backup_mode));
         const backupModeValue = (backup_mode == 0);
@@ -1633,7 +1704,7 @@ async writeDeviceName(name, config) {
       }
 
       // Max charge power limit (register 44002) - device protection limit
-      const reg_max_charge_power = await this._readSafe(slaveId, 44002, 1, 'max charge power');
+      const reg_max_charge_power = await this._readSafe(slaveId, 44002, 1, 'max charge power', generation);
       if (reg_max_charge_power) {
         const max_charge_power = ModbusClient.bufferToUint16(Buffer.concat(reg_max_charge_power));
         console.log('Max charge power limit: ' + max_charge_power + 'W');
@@ -1644,7 +1715,7 @@ async writeDeviceName(name, config) {
       }
 
       // Max discharge power limit (register 44003) - device protection limit
-      const reg_max_discharge_power = await this._readSafe(slaveId, 44003, 1, 'max discharge power');
+      const reg_max_discharge_power = await this._readSafe(slaveId, 44003, 1, 'max discharge power', generation);
       if (reg_max_discharge_power) {
         const max_discharge_power = ModbusClient.bufferToUint16(Buffer.concat(reg_max_discharge_power));
         console.log('Max discharge power limit: ' + max_discharge_power + 'W');
@@ -1735,7 +1806,7 @@ async writeDeviceName(name, config) {
     }
   }
 
-  async processAlarmCodes(slaveId) {
+  async processAlarmCodes(slaveId, generation) {
     // Fault-register findings from a full tester dump across firmware
     // v158.1 and v149 (see project memory + community forum thread):
     //
@@ -1776,7 +1847,7 @@ async writeDeviceName(name, config) {
       // Try to read alarm code (36000) - System alarms. Routed through
       // _readSafe so the alarm block honours the circuit breaker instead of
       // adding three more timing-out reads to a bus that is already dead.
-      const reg_alarm_code = await this._readSafe(slaveId, 36000, 1, 'system alarm code');
+      const reg_alarm_code = await this._readSafe(slaveId, 36000, 1, 'system alarm code', generation);
       if (reg_alarm_code) {
         alarm_code = ModbusClient.bufferToUint16(Buffer.concat(reg_alarm_code));
 
@@ -1793,7 +1864,7 @@ async writeDeviceName(name, config) {
       }
 
       // Try to read grid fault word (36100) - Grid faults
-      const reg_grid_fault = await this._readSafe(slaveId, 36100, 1, 'grid fault word');
+      const reg_grid_fault = await this._readSafe(slaveId, 36100, 1, 'grid fault word', generation);
       if (reg_grid_fault) {
         grid_fault = ModbusClient.bufferToUint16(Buffer.concat(reg_grid_fault));
 
@@ -1810,7 +1881,7 @@ async writeDeviceName(name, config) {
       }
 
       // Try to read battery fault word (36101) - Battery faults
-      const reg_battery_fault = await this._readSafe(slaveId, 36101, 1, 'battery fault word');
+      const reg_battery_fault = await this._readSafe(slaveId, 36101, 1, 'battery fault word', generation);
       if (reg_battery_fault) {
         battery_fault = ModbusClient.bufferToUint16(Buffer.concat(reg_battery_fault));
 
@@ -2333,9 +2404,9 @@ async writeDeviceName(name, config) {
       await this._v3SetControlRegister(42011, soc);
     }
     await this._v3VerifyControlRegister(42010, 0);
-    await this.setCapabilityValue('force_charge_target', soc);
-    await this.setCapabilityValue('force_charge_mode', 'none');
-    await this.setCapabilityValue('target_power', 0);
+    await this._gridPublishCapability('force_charge_target', soc);
+    await this._gridPublishCapability('force_charge_mode', 'none');
+    await this._gridPublishCapability('target_power', 0);
   }
 
   async _v3ControlTransition(value, explicitStop = false) {
@@ -2347,11 +2418,11 @@ async writeDeviceName(name, config) {
           await this._v3NeutralizeForce();
           await this._v3SetControlRegister(42000, 21930);
           await this._v3VerifyControlRegister(42010, 0);
-          await this.setCapabilityValue('onoff', false);
+          await this._gridPublishCapability('onoff', false);
         }
         await this._v3VerifyControlRegister(42000, 21930);
-        await this.setCapabilityValue('user_work_mode', 'control_mode');
-        await this.setCapabilityValue('target_power_mode', 'homey');
+        await this._gridPublishCapability('user_work_mode', 'control_mode');
+        await this._gridPublishCapability('target_power_mode', 'homey');
       } else if (value === 'anti_feed') {
         const mode = await this._v3ReadControlRegister(43000);
         if (flag !== 21947 || mode !== 1) {
@@ -2361,11 +2432,11 @@ async writeDeviceName(name, config) {
         }
         await this._v3VerifyControlRegister(42000, 21947);
         await this._v3VerifyControlRegister(43000, 1);
-        await this.setCapabilityValue('force_charge_mode', 'none');
-        await this.setCapabilityValue('target_power', 0);
-        await this.setCapabilityValue('user_work_mode', 'anti_feed');
-        await this.setCapabilityValue('target_power_mode', 'anti_feed');
-        await this.setCapabilityValue('onoff', true);
+        await this._gridPublishCapability('force_charge_mode', 'none');
+        await this._gridPublishCapability('target_power', 0);
+        await this._gridPublishCapability('user_work_mode', 'anti_feed');
+        await this._gridPublishCapability('target_power_mode', 'anti_feed');
+        await this._gridPublishCapability('onoff', true);
         await this.setStoreValue('lastActiveMode', 'anti_feed');
       } else {
         throw new Error('Unsupported V3 control transition');
@@ -2411,13 +2482,16 @@ async writeDeviceName(name, config) {
       // Permit only a small residual power consistent with standby consumption.
       for (let attempt = 0; attempt < 6; attempt++) {
         const p = await this.apiReadRegister(32202, 2);
-        if (record) await this._gridRecordAC(p);
+        if (record) {
+          try { await this._gridRecordAC(p); }
+          catch (error) { this.error('Standby AC sample invalid:', error.message); }
+        }
         const mode = await this._v3ReadControlRegister(35100);
         if (p.success && Number.isInteger(p.int32) && Math.abs(p.int32) <= 30 &&
             (mode === 0 || mode === 1)) {
           await this._v3VerifyControlRegister(42000, 21930);
           await this._v3VerifyControlRegister(42010, 0);
-          await this.setCapabilityValue('onoff', false);
+          await this._gridPublishCapability('onoff', false);
           return true;
         }
         if (attempt < 5) await new Promise(resolve => setTimeout(resolve, 1000));
@@ -2436,8 +2510,10 @@ async writeDeviceName(name, config) {
   // Give a pending control operation priority over new background polls.
   // Timeout reports failure instead of issuing concurrent Modbus requests.
   async _gridWaitForIdle(waitForLimit = false) {
-    for (let i = 0; i < 80; i++) {
-      if (!this._pollInFlight && !this._gridTickBusy && !this._v3ControlTransitionBusy &&
+    const attempts = Math.ceil(Math.max(20000, (this.settings?.connection_timeout || 5000) * 3 + 6000) / 250);
+    for (let i = 0; i < attempts; i++) {
+      if (this._pollInFlight || this._pollRecovering) await this._recoverStalledPoll(true);
+      if (!this._pollInFlight && !this._pollRecovering && !this._gridTickBusy && !this._v3ControlTransitionBusy &&
           !this._gridDiagnosticBusy && (!waitForLimit || !this._persistentPowerLimitBusy)) return;
       if (this._isDeleted) throw new Error('Device unavailable');
       await new Promise(resolve => setTimeout(resolve, 250));
@@ -2447,9 +2523,22 @@ async writeDeviceName(name, config) {
 
   async _gridWithDiagnostic(fn) {
     this._gridAssertIdle();
-    this._gridDiagnosticBusy = (this._gridDiagnosticBusy || 0) + 1;
-    try { return await fn(); }
-    finally { this._gridDiagnosticBusy--; }
+    if (this._gridDiagnosticBusy || this._persistentPowerLimitBusy || this._v3ControlTransitionBusy) throw new Error('Another Modbus operation is running');
+    this._gridDiagnosticBusy = 1;
+    try {
+      for (let i = 0; this._pollInFlight || this._pollRecovering; i++) {
+        if (i >= 100) throw new Error('Modbus busy; diagnostic not started');
+        await this._recoverStalledPoll(true);
+        if (this._pollInFlight || this._pollRecovering) await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      this._gridAssertIdle();
+      return await fn();
+    } finally { this._gridDiagnosticBusy = 0; }
+  }
+
+  async _gridPublishCapability(cap,value) {
+    try { await this.setCapabilityValue(cap,value); }
+    catch (error) { this.error('Grid telemetry publication failed:', cap, error.message); }
   }
 
   async _gridRecordAC(ac) {
@@ -2459,9 +2548,9 @@ async writeDeviceName(name, config) {
     }
     const watts = -ac.int32 || 0;
     this._recordACEnergy(watts);
-    await this.setCapabilityValue('measure_power', watts);
-    await this.setCapabilityValue('measure_power.imported', Math.max(0, watts));
-    await this.setCapabilityValue('measure_power.exported', Math.max(0, -watts));
+    for (const [cap,value] of [['measure_power',watts],['measure_power.imported',Math.max(0,watts)],['measure_power.exported',Math.max(0,-watts)]]) {
+      await this._gridPublishCapability(cap,value);
+    }
   }
 
   async actionSetHomeyGridControl(args) {
@@ -2489,7 +2578,7 @@ async writeDeviceName(name, config) {
         run: (session, isCurrent) => this._gridRun(session, isCurrent),
         onError: error => this.error('Homey grid control:', error.message),
       });
-      this._gridControl.start(request);
+      this._gridControl.start({...request,pollRecoveryGeneration:this._lastPollRecoveryGeneration});
       return true;
     } finally {
       this._gridStartBusy = false;
@@ -2498,7 +2587,15 @@ async writeDeviceName(name, config) {
 
   async _gridRun(session, isCurrent) {
     if (this._isDeleted || !isCurrent()) return 'done';
-    if (this._pollInFlight) { this._gridWaiting = true; return 'busy'; }
+    if (this._pollInFlight || this._pollRecovering) {
+      this._gridWaiting = true;
+      if (await this._recoverStalledPoll(true)) { session.needsStop = true; session.abortAfterStop = true; }
+      return 'busy';
+    }
+    if (this._lastPollRecoveryGeneration && session.pollRecoveryGeneration !== this._lastPollRecoveryGeneration) {
+      session.pollRecoveryGeneration = this._lastPollRecoveryGeneration;
+      if (session.lastTarget !== 0) { session.needsStop = true; session.abortAfterStop = true; }
+    }
     if (this._gridTickBusy || this._v3ControlTransitionBusy || this._persistentPowerLimitBusy || this._gridDiagnosticBusy || this._gridStopping) return 'busy';
     this._gridTickBusy = true;
     this._gridWaiting = false;
@@ -2546,7 +2643,7 @@ async writeDeviceName(name, config) {
             session.needsStop = true;
             await this._v3VerifiedStandbyUnlocked(true);
             session.lastTarget = 0;
-          session.missingOutputCount = 0;
+            session.missingOutputCount = 0;
             session.needsStop = false;
             return 'done';
           }

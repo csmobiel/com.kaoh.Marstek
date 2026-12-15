@@ -10,7 +10,7 @@ try {
   Module._load=function(request,parent,isMain){
     if(parent?.filename===devicePath){
       if(request==='homey')return {Device:class {}};
-      if(request==='../../api/ModbusClient')return {};
+      if(request==='../../api/ModbusClient')return class {on(){} setConnectionTimeout(){} async retire(){}};
       if(request==='../../api/ACEnergy')return class {};
       if(request==='../../api/GridControl')return {...grid,readP1:()=>sample()};
     }
@@ -131,4 +131,39 @@ test('regression: grid priority interrupts ordinary poll between reads and expir
 test('regression: diagnostic access blocked during active session',async()=>{
  const f=fixture();f.d._gridControl={active:true};let called=false;
  await assert.rejects(f.d._gridWithDiagnostic(async()=>{called=true;}));assert.equal(called,false);
+});
+
+test('review: stale poll retired despite grid priority; late poll rejected and session stops',async()=>{
+ const f=fixture();await f.step();f.d._pollInFlight=true;f.d._pollStartedAt=Date.now()-120000;f.d._pollGeneration=1;
+ let retired=false;const old={retire:async()=>{retired=true;}};f.d.modbus=old;
+ f.session.validUntil=Date.now()-1000;
+ assert.equal(await f.step(),'busy');assert.equal(retired,true);
+ assert.equal(f.d._pollInFlight,false);assert.equal(f.d._pollGeneration,2);
+ assert.ok(f.d.modbus!==old);
+ await assert.rejects(f.d._readSafe(1,32202,2,'AC',1));
+ assert.equal(await f.step(),'done');assert.equal(f.battery,0);
+});
+test('review: failed Homey telemetry cannot invalidate verified physical standby',async()=>{
+ const f=fixture();await f.step();f.d._gridControl={active:true,cancel:async()=>{}};
+ const set=f.d.setCapabilityValue;f.d.setCapabilityValue=async(k,v)=>{
+   if(['measure_power','force_charge_target','onoff'].includes(k))throw Error('Homey rejected telemetry');
+   return set(k,v);
+ };
+ assert.equal(await f.d.actionVerifiedStandby(),true);
+ assert.equal(f.regs.get(42010),0);assert.equal(f.battery,0);
+});
+test('review: idle power limit waits for ordinary poll and yields between reads',async()=>{
+ const f=fixture();f.d._pollInFlight=true;f.d._pollStartedAt=Date.now();let overlap=false;
+ const read=f.d.apiReadRegister;f.d.apiReadRegister=async(...a)=>{if(f.d._pollInFlight)overlap=true;return read(...a);};
+ const pending=f.d.actionSetPersistentPowerLimit(44003,'max_discharge_power_limit',800,{power:800});
+ assert.equal(f.d._persistentPowerLimitBusy,true);
+ assert.equal(await f.d._readSafe(1,32202,2,'AC'),null);
+ f.d._pollInFlight=false;assert.equal(await pending,true);assert.equal(overlap,false);
+ assert.equal(f.writes.length,0);
+});
+test('review: late result from old poll cannot be published',async()=>{
+ const f=fixture();f.d._pollGeneration=4;f.d._unsupportedRegisters=new Set();let finish;
+ f.d.modbus={readHoldingRegisters:()=>new Promise(r=>finish=r)};
+ const late=f.d._readSafe(1,32202,2,'AC',4);f.d._pollGeneration=5;finish([]);
+ await assert.rejects(late);assert.equal(f.d._pollReadsOk,undefined);
 });

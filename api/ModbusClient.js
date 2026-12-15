@@ -4,8 +4,11 @@ const ModbusRTU = require('modbus-serial');
 const EventEmitter = require('events');
 
 class ModbusClient extends EventEmitter {
-  constructor() {
+  constructor({serializeRequests = false} = {}) {
     super();
+    this._serializeRequests = serializeRequests;
+    this._wireTail = Promise.resolve();
+    this._retired = false;
     this.client = null;
     this.connected = false;
     this.connectionTimeout = 5000;
@@ -108,6 +111,7 @@ class ModbusClient extends EventEmitter {
   }
 
   async connect(config) {
+    if (this._retired) return false;
     this.config = config;
 
     try {
@@ -123,6 +127,7 @@ class ModbusClient extends EventEmitter {
         }
       }
 
+      if (this._retired) return false;
       this.client = new ModbusRTU();
       this.client.setTimeout(this.connectionTimeout);
 
@@ -142,6 +147,7 @@ class ModbusClient extends EventEmitter {
           });
       });
 
+      if (this._retired) return false;
       this.connected = true;
       this.lastConnectError = null;
       this.reconnectAttempts = 0;
@@ -221,7 +227,9 @@ class ModbusClient extends EventEmitter {
       return;
     }
 
+    const client = this.client;
     socket.on('error', (error) => {
+      if (this._retired || this.client !== client) return;
       console.log('Socket error:', error.message);
       this.connected = false;
       this.emit('error', error);
@@ -230,7 +238,7 @@ class ModbusClient extends EventEmitter {
     socket.on('close', () => {
       // Only schedule a reconnect if this wasn't a close we triggered via
       // connect() or disconnect(): in those paths we drop this.client first.
-      if (this.client) {
+      if (!this._retired && this.client === client) {
         this.connected = false;
         this.emit('close');
         this.scheduleReconnect();
@@ -239,6 +247,7 @@ class ModbusClient extends EventEmitter {
   }
 
   scheduleReconnect() {
+    if (this._retired) return;
     if (this.reconnectInterval || this.isReconnecting) {
       console.log('Reconnect already scheduled or in progress');
       return;
@@ -284,6 +293,7 @@ class ModbusClient extends EventEmitter {
   }
 
   forceReconnect() {
+    if (this._retired) return;
     console.log('Forcing immediate reconnection');
 
     this.clearReconnectInterval();
@@ -303,15 +313,43 @@ class ModbusClient extends EventEmitter {
     }, 1000);
   }
 
+  // A queued request belongs to one TCP handle. Never replay it on a replacement.
+  _wire(fn) {
+    if (this._retired) return Promise.reject(new Error('Modbus transport retired'));
+    const client = this.client;
+    const execute = () => {
+      if (this._retired || !client || this.client !== client || !this.connected) throw new Error('Modbus not connected');
+      return fn(client);
+    };
+    if (!this._serializeRequests) return Promise.resolve().then(execute);
+    const task = this._wireTail.then(execute);
+    this._wireTail = task.catch(() => {});
+    return task;
+  }
+
+  async retire() {
+    this._retired = true;
+    const socket = this._getSocket();
+    const closed = this.disconnect();
+    // Destroy the actual TCP socket, not only the wrapper reference.
+    if (socket && !socket.destroyed) socket.destroy();
+    await closed;
+  }
+
   async readHoldingRegisters(slaveId, address, quantity, retries = 2) {
-    if (!this.connected || !this.client) {
+    return this._wire(client => this._readHoldingRegisters(client, slaveId, address, quantity, retries));
+  }
+
+  async _readHoldingRegisters(client, slaveId, address, quantity, retries) {
+    if (this._retired || !this.connected || this.client !== client) {
       throw new Error('Modbus not connected');
     }
 
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        this.client.setID(slaveId || 1);
-        const response = await this.client.readHoldingRegisters(address, quantity);
+        if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
+        client.setID(slaveId || 1);
+        const response = await client.readHoldingRegisters(address, quantity);
         this._hasEverSucceeded = true;
         // Preserve the modbus-stream return shape (array of buffers) so
         // existing device.js callers that do Buffer.concat([...]) keep working.
@@ -325,7 +363,7 @@ class ModbusClient extends EventEmitter {
           console.log(`${tag} Read refused by slave (no retry, slave=${slaveId}, addr=${address}):`, err.message);
           throw err;
         }
-        if (attempt < retries && this.connected) {
+        if (attempt < retries && this.connected && !this._retired && this.client === client) {
           console.log(`${tag} Read failed (attempt ${attempt + 1}/${retries + 1}, slave=${slaveId}, addr=${address}):`, err.message);
           await new Promise(resolve => setTimeout(resolve, 500));
         } else {
@@ -336,14 +374,19 @@ class ModbusClient extends EventEmitter {
   }
 
   async writeSingleRegister(slaveId, address, value, retries = 2) {
-    if (!this.connected || !this.client) {
+    return this._wire(client => this._writeSingleRegister(client, slaveId, address, value, retries));
+  }
+
+  async _writeSingleRegister(client, slaveId, address, value, retries) {
+    if (this._retired || !this.connected || this.client !== client) {
       throw new Error('Modbus not connected');
     }
 
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        this.client.setID(slaveId || 1);
-        await this.client.writeRegister(address, value);
+        if (this._retired || this.client !== client) throw new Error('Modbus transport changed');
+        client.setID(slaveId || 1);
+        await client.writeRegister(address, value);
         this._hasEverSucceeded = true;
         return;
       } catch (err) {
@@ -352,7 +395,7 @@ class ModbusClient extends EventEmitter {
           console.log(`${tag} Write refused by slave (no retry, slave=${slaveId}, addr=${address}):`, err.message);
           throw err;
         }
-        if (attempt < retries && this.connected) {
+        if (attempt < retries && this.connected && !this._retired && this.client === client) {
           console.log(`${tag} Write failed (attempt ${attempt + 1}/${retries + 1}, slave=${slaveId}, addr=${address}):`, err.message);
           await new Promise(resolve => setTimeout(resolve, 500));
         } else {
@@ -363,7 +406,11 @@ class ModbusClient extends EventEmitter {
   }
 
   async writeMultipleRegisters(slaveId, address, values) {
-    if (!this.connected || !this.client) {
+    return this._wire(client => this._writeMultipleRegisters(client, slaveId, address, values));
+  }
+
+  async _writeMultipleRegisters(client, slaveId, address, values) {
+    if (this._retired || !this.connected || this.client !== client) {
       throw new Error('Modbus not connected');
     }
 
@@ -374,8 +421,8 @@ class ModbusClient extends EventEmitter {
       return v;
     });
 
-    this.client.setID(slaveId || 1);
-    await this.client.writeRegisters(address, regs);
+    client.setID(slaveId || 1);
+    await client.writeRegisters(address, regs);
     this._hasEverSucceeded = true;
   }
 
