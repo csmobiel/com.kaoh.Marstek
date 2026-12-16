@@ -3,6 +3,7 @@
 const Homey = require('homey');
 const ModbusClient = require('../../api/ModbusClient');
 const ACEnergy = require('../../api/ACEnergy');
+const {ensureReportCapabilities,applyReport}=require('../../api/PlannerReport');
 const {validateRequest, computeTarget, validateActual, shouldWrite, readP1, GridControl} = require('../../api/GridControl');
 const http = require('http');
 
@@ -155,6 +156,13 @@ class VenusBatteryDevice extends Homey.Device {
     // Start polling
     this.startPolling();
 
+    // Reporting is passive; it must never delay or disable Modbus polling.
+    this._plannerReportQueue=Promise.resolve();
+    this._plannerReportQueue=this._plannerReportQueue.then(async()=>{
+      await ensureReportCapabilities(this);
+      await this.setCapabilityValue('report_status','Wacht op planning');
+    }).catch(e=>this.log('Planner report setup:',e.message));
+
     // Register capability listeners for writable registers
     this.setupCapabilityListeners();
     //Register flow trigger cards
@@ -191,6 +199,12 @@ class VenusBatteryDevice extends Homey.Device {
     this._modeEvents = [];
     this._pendingWorkModeWrites = [];
     return true;
+  }
+
+  setPlannerReport(body) {
+    const run=(this._plannerReportQueue||Promise.resolve()).then(()=>applyReport(this,body));
+    this._plannerReportQueue=run.catch(()=>{});
+    return run;
   }
 
   async repairCapabilities()
@@ -1463,6 +1477,8 @@ async writeDeviceName(name, config) {
       if (reg_soc) {
         const soc = ModbusClient.bufferToUint16(Buffer.concat(reg_soc));
         this.setCapabilityValue('measure_battery', soc).catch(this.error);
+        // Mirror the same SOC for the ordinary sensor view, without extra register reads.
+        if(this.hasCapability('report_soc')&&soc>=0&&soc<=100&&this.getCapabilityValue('report_soc')!==soc)this.setCapabilityValue('report_soc',soc).catch(e=>this.log('SOC display:',e.message));
         const stored_energy = this.batteryCapacity * (soc / 100);
         this.setCapabilityValue('meter_power.capacity', stored_energy).catch(this.error);
         this.triggerSOCEvents(soc);

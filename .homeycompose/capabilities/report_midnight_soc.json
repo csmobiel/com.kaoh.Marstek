@@ -1,0 +1,18 @@
+{
+  "type": "number",
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "title": {
+    "en": "Expected SOC at midnight",
+    "nl": "Verwachte SOC om middernacht"
+  },
+  "units": {
+    "en": "%",
+    "nl": "%"
+  },
+  "decimals": 0,
+  "min": 0,
+  "max": 100
+}

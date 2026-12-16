@@ -1,0 +1,11 @@
+{
+  "type": "string",
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false,
+  "title": {
+    "en": "Current planned mode",
+    "nl": "Actuele planningsmodus"
+  }
+}

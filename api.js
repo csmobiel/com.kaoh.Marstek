@@ -1,6 +1,15 @@
 'use strict';
 
 module.exports = {
+  // Passive display values only; no Modbus or actuator call is reachable.
+  async setPlannerReport({homey,body}) {
+    try {
+      const d=homey.app.getVenusDeviceById(body?.deviceId);
+      if(!d||typeof d.setPlannerReport!=='function')throw new Error('Venus device not found');
+      const updated=await d.setPlannerReport(body);
+      return {success:true,updated};
+    } catch(e) {return {success:false,error:e.message};}
+  },
   /**
    * GET /devices - Get all Venus devices
    */

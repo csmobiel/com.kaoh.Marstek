@@ -1,0 +1,16 @@
+{
+  "type": "number",
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "title": {
+    "en": "Net savings yesterday",
+    "nl": "Nettobesparing gisteren"
+  },
+  "units": {
+    "en": "€",
+    "nl": "€"
+  },
+  "decimals": 2
+}

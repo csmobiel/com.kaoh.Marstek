@@ -1,7 +1,7 @@
 {
   "_comment": "This file is generated. Please edit .homeycompose/app.json instead.",
   "id": "com.kaoh.marstek",
-  "version": "1.5.24",
+  "version": "1.5.25",
   "brandColor": "#1d8296",
   "compatibility": ">=12.13.0",
   "sdk": 3,
@@ -55,6 +55,10 @@
     "clearModeEvents": {
       "method": "POST",
       "path": "/clearModeEvents"
+    },
+    "setPlannerReport": {
+      "method": "POST",
+      "path": "/plannerReport"
     }
   },
   "flow": {
@@ -3807,6 +3811,7 @@
       ],
       "capabilities": [
         "onoff",
+        "report_soc",
         "measure_voltage",
         "measure_current",
         "measure_power",
@@ -3839,7 +3844,19 @@
         "ac_charge_energy",
         "ac_discharge_energy",
         "ac_energy_gap_count",
-        "ac_energy_sample_time"
+        "ac_energy_sample_time",
+        "report_expected_today",
+        "report_yesterday",
+        "report_month",
+        "report_year",
+        "report_total",
+        "report_recovered",
+        "report_payback",
+        "report_mode",
+        "report_next_mode",
+        "report_next_time",
+        "report_midnight_soc",
+        "report_status"
       ],
       "capabilitiesOptions": {
         "onoff": {
@@ -5067,6 +5084,199 @@
         "nl": "s"
       },
       "decimals": 3
+    },
+    "report_soc": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false,
+      "title": {
+        "en": "Current state of charge",
+        "nl": "Actueel accuniveau"
+      },
+      "units": {
+        "en": "%",
+        "nl": "%"
+      },
+      "decimals": 0,
+      "min": 0,
+      "max": 100
+    },
+    "report_expected_today": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Expected net savings today",
+        "nl": "Verwachte nettobesparing vandaag"
+      },
+      "units": {
+        "en": "€",
+        "nl": "€"
+      },
+      "decimals": 2
+    },
+    "report_yesterday": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Net savings yesterday",
+        "nl": "Nettobesparing gisteren"
+      },
+      "units": {
+        "en": "€",
+        "nl": "€"
+      },
+      "decimals": 2
+    },
+    "report_month": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Net savings this month",
+        "nl": "Nettobesparing deze maand"
+      },
+      "units": {
+        "en": "€",
+        "nl": "€"
+      },
+      "decimals": 2
+    },
+    "report_year": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Net savings this year",
+        "nl": "Nettobesparing dit jaar"
+      },
+      "units": {
+        "en": "€",
+        "nl": "€"
+      },
+      "decimals": 2
+    },
+    "report_total": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Total net savings",
+        "nl": "Totale nettobesparing"
+      },
+      "units": {
+        "en": "€",
+        "nl": "€"
+      },
+      "decimals": 2
+    },
+    "report_recovered": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Recovered investment",
+        "nl": "Terugverdiend"
+      },
+      "units": {
+        "en": "%",
+        "nl": "%"
+      },
+      "decimals": 2
+    },
+    "report_payback": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Expected payback time",
+        "nl": "Verwachte terugverdientijd"
+      },
+      "units": {
+        "en": "years",
+        "nl": "jaar"
+      },
+      "decimals": 1,
+      "min": 0
+    },
+    "report_mode": {
+      "type": "string",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false,
+      "title": {
+        "en": "Current planned mode",
+        "nl": "Actuele planningsmodus"
+      }
+    },
+    "report_next_mode": {
+      "type": "string",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false,
+      "title": {
+        "en": "Next planned mode",
+        "nl": "Volgende geplande modus"
+      }
+    },
+    "report_next_time": {
+      "type": "string",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false,
+      "title": {
+        "en": "Next planned change",
+        "nl": "Tijdstip volgende moduswijziging"
+      }
+    },
+    "report_midnight_soc": {
+      "type": "number",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "title": {
+        "en": "Expected SOC at midnight",
+        "nl": "Verwachte SOC om middernacht"
+      },
+      "units": {
+        "en": "%",
+        "nl": "%"
+      },
+      "decimals": 0,
+      "min": 0,
+      "max": 100
+    },
+    "report_status": {
+      "type": "string",
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": false,
+      "title": {
+        "en": "Planner status",
+        "nl": "Status planner"
+      }
     }
   }
 }

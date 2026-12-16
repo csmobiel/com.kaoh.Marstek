@@ -1,0 +1,17 @@
+{
+  "type": "number",
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "title": {
+    "en": "Expected payback time",
+    "nl": "Verwachte terugverdientijd"
+  },
+  "units": {
+    "en": "years",
+    "nl": "jaar"
+  },
+  "decimals": 1,
+  "min": 0
+}

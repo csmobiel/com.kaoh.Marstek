@@ -10,7 +10,9 @@
   ],
   "energy": {
     "homeBattery": true,
-    "batteries": ["INTERNAL"],
+    "batteries": [
+      "INTERNAL"
+    ],
     "meterPowerImportedCapability": "meter_power.imported",
     "meterPowerExportedCapability": "meter_power.exported"
   },
@@ -27,6 +29,7 @@
   ],
   "capabilities": [
     "onoff",
+    "report_soc",
     "measure_voltage",
     "measure_current",
     "measure_power",
@@ -43,8 +46,8 @@
     "measure_temperature",
     "measure_temperature.mos1",
     "measure_temperature.mos2",
-    "battery_charging_state", 
-    "force_charge_mode",  
+    "battery_charging_state",
+    "force_charge_mode",
     "operation_mode",
     "user_work_mode",
     "force_charge_target",
@@ -59,7 +62,19 @@
     "ac_charge_energy",
     "ac_discharge_energy",
     "ac_energy_gap_count",
-    "ac_energy_sample_time"
+    "ac_energy_sample_time",
+    "report_expected_today",
+    "report_yesterday",
+    "report_month",
+    "report_year",
+    "report_total",
+    "report_recovered",
+    "report_payback",
+    "report_mode",
+    "report_next_mode",
+    "report_next_time",
+    "report_midnight_soc",
+    "report_status"
   ],
   "capabilitiesOptions": {
     "onoff": {
@@ -226,7 +241,7 @@
           }
         },
         {
-          "id": "port", 
+          "id": "port",
           "type": "number",
           "label": {
             "en": "Port"
@@ -237,7 +252,7 @@
         },
         {
           "id": "slave_id",
-          "type": "number", 
+          "type": "number",
           "label": {
             "en": "Slave ID"
           },
@@ -313,9 +328,27 @@
           },
           "value": "auto",
           "values": [
-            { "id": "auto", "label": { "en": "Automatic (show real faults)", "nl": "Automatisch (toon echte fouten)" } },
-            { "id": "always", "label": { "en": "Always show", "nl": "Altijd tonen" } },
-            { "id": "never", "label": { "en": "Never show", "nl": "Nooit tonen" } }
+            {
+              "id": "auto",
+              "label": {
+                "en": "Automatic (show real faults)",
+                "nl": "Automatisch (toon echte fouten)"
+              }
+            },
+            {
+              "id": "always",
+              "label": {
+                "en": "Always show",
+                "nl": "Altijd tonen"
+              }
+            },
+            {
+              "id": "never",
+              "label": {
+                "en": "Never show",
+                "nl": "Nooit tonen"
+              }
+            }
           ]
         },
         {
@@ -334,83 +367,88 @@
       ]
     },
     {
-    "type": "group",
-    "label": { "en": "Battery info" },
-    "children": [
-      {
-        "id": "storage_capacity",
-        "type": "label",
-        "label": {
-           "en": "Storage capability",
-           "nl": "Opslag capacitijd"
+      "type": "group",
+      "label": {
+        "en": "Battery info"
+      },
+      "children": [
+        {
+          "id": "storage_capacity",
+          "type": "label",
+          "label": {
+            "en": "Storage capability",
+            "nl": "Opslag capacitijd"
+          },
+          "value": "x.x kwh"
         },
-        "value": "x.x kwh"
-      },
-      {
-        "id": "device_name",
-        "type": "label",
-        "label": { "en": "Marstek device name",
-                   "nl": "Marstek apperaat naam"
-                 },
-        "value": "xxx"
-      },
-      {
-        "id": "firmware",
-        "type": "label",
-        "label": { "en": "Firmware" },
-        "value": "xxx"
-      },
-      {
-        "id": "device_version",
-        "type": "label",
-        "label": {
-          "en": "Device Version",
-          "nl": "Apparaat Versie"
+        {
+          "id": "device_name",
+          "type": "label",
+          "label": {
+            "en": "Marstek device name",
+            "nl": "Marstek apperaat naam"
+          },
+          "value": "xxx"
         },
-        "value": "unknown"
-      }
-    ]
-  },
-  {
-    "type": "group",
-    "label": {
-      "en": "Battery Protection Settings",
-      "nl": "Batterij Bescherming Instellingen"
+        {
+          "id": "firmware",
+          "type": "label",
+          "label": {
+            "en": "Firmware"
+          },
+          "value": "xxx"
+        },
+        {
+          "id": "device_version",
+          "type": "label",
+          "label": {
+            "en": "Device Version",
+            "nl": "Apparaat Versie"
+          },
+          "value": "unknown"
+        }
+      ]
     },
-    "children": [
-      {
-        "id": "charging_cutoff_soc",
-        "type": "number",
-        "label": {
-          "en": "Charging Cutoff SOC (%)",
-          "nl": "Laad Afkap SOC (%)"
-        },
-        "hint": {
-          "en": "SOC level at which charging stops. Recommended range: 40-100%",
-          "nl": "SOC niveau waarbij laden stopt. Aanbevolen bereik: 40-100%"
-        },
-        "value": 100,
-        "min": 0,
-        "max": 100,
-        "units": "%"
+    {
+      "type": "group",
+      "label": {
+        "en": "Battery Protection Settings",
+        "nl": "Batterij Bescherming Instellingen"
       },
-      {
-        "id": "discharging_cutoff_soc",
-        "type": "number",
-        "label": {
-          "en": "Discharging Cutoff SOC (%)",
-          "nl": "Ontlaad Afkap SOC (%)"
+      "children": [
+        {
+          "id": "charging_cutoff_soc",
+          "type": "number",
+          "label": {
+            "en": "Charging Cutoff SOC (%)",
+            "nl": "Laad Afkap SOC (%)"
+          },
+          "hint": {
+            "en": "SOC level at which charging stops. Recommended range: 40-100%",
+            "nl": "SOC niveau waarbij laden stopt. Aanbevolen bereik: 40-100%"
+          },
+          "value": 100,
+          "min": 0,
+          "max": 100,
+          "units": "%"
         },
-        "hint": {
-          "en": "SOC reserve level below which discharging stops. Recommended range: 12-30%. WARNING: Setting this below 15% is not recommended as it may reduce battery lifespan.",
-          "nl": "SOC reserve niveau waaronder ontladen stopt. Aanbevolen bereik: 12-30%. WAARSCHUWING: Instellen onder 15% wordt niet aanbevolen omdat dit de levensduur van de batterij kan verkorten."
-        },
-        "value": 15,
-        "min": 0,
-        "max": 100,
-        "units": "%"
-      }
-    ]
-  }
+        {
+          "id": "discharging_cutoff_soc",
+          "type": "number",
+          "label": {
+            "en": "Discharging Cutoff SOC (%)",
+            "nl": "Ontlaad Afkap SOC (%)"
+          },
+          "hint": {
+            "en": "SOC reserve level below which discharging stops. Recommended range: 12-30%. WARNING: Setting this below 15% is not recommended as it may reduce battery lifespan.",
+            "nl": "SOC reserve niveau waaronder ontladen stopt. Aanbevolen bereik: 12-30%. WAARSCHUWING: Instellen onder 15% wordt niet aanbevolen omdat dit de levensduur van de batterij kan verkorten."
+          },
+          "value": 15,
+          "min": 0,
+          "max": 100,
+          "units": "%"
+        }
+      ]
+    }
   ]
 }

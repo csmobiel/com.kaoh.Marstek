@@ -1,0 +1,11 @@
+{
+  "type": "string",
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false,
+  "title": {
+    "en": "Planner status",
+    "nl": "Status planner"
+  }
+}
