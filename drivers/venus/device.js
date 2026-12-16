@@ -161,6 +161,9 @@ class VenusBatteryDevice extends Homey.Device {
     this._plannerReportQueue=this._plannerReportQueue.then(async()=>{
       await ensureReportCapabilities(this);
       await this.setCapabilityValue('report_status','Wacht op planning');
+      // Do not display stale predictions after a restart. Historical totals are retained.
+      for(const id of ['report_expected_today','report_midnight_soc'])await this.setCapabilityValue(id,null);
+      for(const id of ['report_mode','report_next_mode','report_next_time'])await this.setCapabilityValue(id,'—');
     }).catch(e=>this.log('Planner report setup:',e.message));
 
     // Register capability listeners for writable registers

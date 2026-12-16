@@ -28,11 +28,13 @@ function buildReport(p,now){
   const midnight=usable?schedule.find(x=>day(Date.parse(x.end)-1)===today&&day(Date.parse(x.end))!==today):null;
   const fullDays=validFinance?old.reduce((a,[,v])=>a+(num(v.coverageMs)&&v.coverageMs>=23*3600000&&v.missingIntervals===0?1:0),0)+archive.reduce((a,[,v])=>a+(num(v.fullDays)?v.fullDays:0),0):0;
   // Don't annualize a winter week. Require a full year of sufficiently covered completed days.
-  const payback=validFinance&&fullDays>=365&&num(total)&&total>0&&num(completed)&&Math.abs(completed-total)<.01&&f.total.missingIntervals===0?COST/(total/fullDays*365):null;
-  const missing=validFinance&&(f.total.missingIntervals>0||r?.qualityToday?.unpricedChargeKWh>0||r?.qualityToday?.unpricedDischargeKWh>0);
-  const status=!fresh?'Planning verouderd':p.financeError||!validFinance?'Rapportage onbeschikbaar':fallback?'Tijdelijke gegevensstoring':/BATTERY|INVALID|ERROR|EXPIRED|FAULT/i.test(String(q.reason))?'Fout / gegevensstoring':missing?'Financiële data onvolledig':p.execution?.verified===false?'Uitvoering niet bevestigd':'Normaal';
+  const fullDaysSavings=validFinance?old.filter(([,v])=>num(v.coverageMs)&&v.coverageMs>=23*3600000&&v.missingIntervals===0).reduce((a,[,v])=>a+v.savings,0)+archive.reduce((a,[,v])=>a+(num(v.fullDaysSavings)?v.fullDaysSavings:0),0):null;
+  const payback=validFinance&&fullDays>=365&&num(fullDaysSavings)&&fullDaysSavings>0&&num(completed)&&Math.abs(completed-total)<.01&&f.total.missingIntervals===0?COST/(fullDaysSavings/fullDays*365):null;
+  const missingToday=validFinance&&(todayBucket?.missingIntervals>0||r?.qualityToday?.unpricedChargeKWh>0||r?.qualityToday?.unpricedDischargeKWh>0);
+  const missing=validFinance&&(f.total.missingIntervals>0||missingToday);
+  const status=!fresh?'Planning verouderd':p.financeError||!validFinance?'Rapportage onbeschikbaar':fallback?(p.planningQuality?.invalidCount>=2?'Fout / gegevensstoring':'Tijdelijke gegevensstoring'):/BATTERY|INVALID|ERROR|EXPIRED|FAULT/i.test(String(q.reason))?'Fout / gegevensstoring':missing?'Financiële data onvolledig':p.execution?.verified===false?'Uitvoering niet bevestigd':'Normaal';
   return {schema:1,generatedAt:now,values:{
-    report_expected_today:validForecast&&validFinance&&!missing?round(r.expectedToday):null,
+    report_expected_today:validForecast&&validFinance&&!missingToday?round(r.expectedToday):null,
     report_yesterday:validFinance&&num(f.daily?.[yesterday]?.savings)?round(f.daily[yesterday].savings):null,
     report_month:round(month),report_year:round(year),report_total:round(total),
     report_recovered:num(total)?round(total/COST*100):null,report_payback:round(payback,1),
