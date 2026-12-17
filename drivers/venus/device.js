@@ -180,6 +180,9 @@ class VenusBatteryDevice extends Homey.Device {
   // ============================================
 
   _pushModeEvent(type, data) {
+    // Some unit tests instantiate the driver without onInit; diagnostics must
+    // also remain harmless before initialization or during teardown.
+    if(!Array.isArray(this._modeEvents))return null;
     const entry = {
       seq: ++this._modeEventSeq,
       ts: new Date().toISOString(),
@@ -2580,7 +2583,10 @@ async writeDeviceName(name, config) {
     if (this.deviceVersion !== 'v3' || this._isDeleted) throw new Error('Homey grid control requires Venus V3');
     const request = validateRequest(args.mode, args.p1_ip, args.valid_until, Date.now());
     if (this._gridStartBusy || this._gridStopping || this._persistentPowerLimitBusy) throw new Error('Grid control transition already running');
-    if (this._gridControl?.refresh(request)) return true;
+    if (this._gridControl?.refresh(request)) {
+      this._pushModeEvent('grid_lease_refreshed',{mode:request.mode,validUntil:request.validUntil});
+      return true;
+    }
     this._gridStartBusy = true;
     try {
       const stop = this.actionVerifiedStandby();
@@ -2599,9 +2605,13 @@ async writeDeviceName(name, config) {
       }
       if (!this._gridControl) this._gridControl = new GridControl({
         run: (session, isCurrent) => this._gridRun(session, isCurrent),
-        onError: error => this.error('Homey grid control:', error.message),
+        onError: error => {
+          this._pushModeEvent('grid_unhandled_error',{message:String(error.message||error)});
+          this.error('Homey grid control:', error.message);
+        },
       });
       this._gridControl.start({...request,pollRecoveryGeneration:this._lastPollRecoveryGeneration});
+      this._pushModeEvent('grid_started',{mode:request.mode,validUntil:request.validUntil});
       return true;
     } finally {
       this._gridStartBusy = false;
@@ -2627,17 +2637,20 @@ async writeDeviceName(name, config) {
         if (!isCurrent()) return 'done';
         if (session.needsStop || Date.now() >= session.validUntil) {
           await this._v3VerifiedStandbyUnlocked(true);
+          this._pushModeEvent('grid_verified_stop',{mode:session.mode,reason:session.abortAfterStop?'aborted':Date.now()>=session.validUntil?'lease_expired':'pending_stop'});
           session.lastTarget = 0;
           session.missingOutputCount = 0;
           session.needsStop = false;
           return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
         }
         let hardwareFault = true;
+        const diagnostic={mode:session.mode,previousTarget:session.lastTarget,validUntil:session.validUntil};
         try {
           if (this.getCapabilityValue('backup_mode') !== false ||
               this.getCapabilityValue('alarm_generic') === true) throw new Error('Battery alarm or backup active');
           if (await this._v3ReadControlRegister(42000) !== 21930) throw new Error('Control mode changed');
           const force = await this._v3ReadControlRegister(42010);
+          diagnostic.force=force;
           const expected = session.lastTarget > 0 ? 1 : session.lastTarget < 0 ? 2 : 0;
           if (force !== expected) throw new Error('Force mode changed');
           if (force !== 0 && await this._v3ReadControlRegister(force === 1 ? 42020 : 42021) !== Math.abs(session.lastTarget)) {
@@ -2648,12 +2661,15 @@ async writeDeviceName(name, config) {
           const soc = await this._v3ReadControlRegister(32104);
           const ac = await this.apiReadRegister(32202, 2);
           const acAt = Date.now();
+          Object.assign(diagnostic,{soc,limit,actualW:ac.success&&Number.isInteger(ac.int32)?-ac.int32:null,acAt});
           await this._gridRecordAC(ac);
           validateActual(session.mode, session.lastTarget, -ac.int32, limit);
           hardwareFault = false; // P1-only errors may recover without a new planner decision.
           const p1 = await readP1(session.ip, http);
+          Object.assign(diagnostic,{gridW:p1.gridW,p1At:p1.at});
           if (Math.abs(p1.at - acAt) > 7000) throw new Error('P1 and battery samples not aligned');
           const target = computeTarget({mode:session.mode,gridW:p1.gridW,batteryW:-ac.int32,soc,limit});
+          diagnostic.calculatedTarget=target;
           // Allow inverter start-up, but do not indefinitely trust a nonzero command with no output.
           hardwareFault = true;
           if (Math.abs(session.lastTarget) >= 100 && Math.abs(target) >= 100 && Math.abs(ac.int32) < 30) {
@@ -2673,16 +2689,19 @@ async writeDeviceName(name, config) {
           if (shouldWrite(session.mode, session.lastTarget, target, p1.gridW)) {
             hardwareFault = true; // An ambiguous write must not restart this session.
             await this._gridApplyTarget(session, target);
+            this._pushModeEvent('grid_target_applied',{...diagnostic,target});
           }
           return 'ok';
         } catch (error) {
           session.needsStop = true;
           session.abortAfterStop = hardwareFault;
+          this._pushModeEvent('grid_fault',{...diagnostic,hardwareFault,missingOutputCount:session.missingOutputCount||0,message:String(error.message||error)});
           // Even if a write failed ambiguously, do not resume until actual standby is confirmed.
           await this._v3VerifiedStandbyUnlocked(true);
           session.lastTarget = 0;
           session.missingOutputCount = 0;
           session.needsStop = false;
+          this._pushModeEvent('grid_verified_stop',{mode:session.mode,reason:String(error.message||error),abort:session.abortAfterStop});
           this.error('Homey grid control stopped for invalid data:', error.message);
           return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
         }

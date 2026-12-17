@@ -32,7 +32,8 @@ function buildReport(p,now){
   const payback=validFinance&&fullDays>=365&&num(fullDaysSavings)&&fullDaysSavings>0&&num(completed)&&Math.abs(completed-total)<.01&&f.total.missingIntervals===0?COST/(fullDaysSavings/fullDays*365):null;
   const missingToday=validFinance&&(todayBucket?.missingIntervals>0||r?.qualityToday?.unpricedChargeKWh>0||r?.qualityToday?.unpricedDischargeKWh>0);
   const missing=validFinance&&(f.total.missingIntervals>0||missingToday);
-  const status=!fresh?'Planning verouderd':p.financeError||!validFinance?'Rapportage onbeschikbaar':fallback?(p.planningQuality?.invalidCount>=2?'Fout / gegevensstoring':'Tijdelijke gegevensstoring'):/BATTERY|INVALID|ERROR|EXPIRED|FAULT/i.test(String(q.reason))?'Fout / gegevensstoring':missing?'Financiële data onvolledig':p.execution?.verified===false?'Uitvoering niet bevestigd':'Normaal';
+  const stoppedCurrent=fresh&&['NOM','SOLAR_CHARGE','NET_CHARGE','EMERGENCY_CHARGE'].includes(q.mode)&&p.lastSafetyStop?.id===q.id&&p.lastSafetyStop?.at>=q.at;
+  const status=stoppedCurrent?(p.lastSafetyStop.verified?'Veiligheidsstop - uitvoering onderbroken':'STOP niet bevestigd'):!fresh?'Planning verouderd':p.financeError||!validFinance?'Rapportage onbeschikbaar':fallback?(p.planningQuality?.invalidCount>=2?'Fout / gegevensstoring':'Tijdelijke gegevensstoring'):/BATTERY|INVALID|ERROR|EXPIRED|FAULT/i.test(String(q.reason))?'Fout / gegevensstoring':missing?'Financiële data onvolledig':p.execution?.verified===false?'Uitvoering niet bevestigd':'Normaal';
   return {schema:1,generatedAt:now,values:{
     report_expected_today:validForecast&&validFinance&&!missingToday?round(r.expectedToday):null,
     report_yesterday:validFinance&&num(f.daily?.[yesterday]?.savings)?round(f.daily[yesterday].savings):null,
