@@ -2661,7 +2661,7 @@ async writeDeviceName(name, config) {
           const soc = await this._v3ReadControlRegister(32104);
           const ac = await this.apiReadRegister(32202, 2);
           const acAt = Date.now();
-          Object.assign(diagnostic,{soc,limit,actualW:ac.success&&Number.isInteger(ac.int32)?-ac.int32:null,acAt});
+          Object.assign(diagnostic,{soc,limit,actualW:ac.success&&Number.isInteger(ac.int32)?(-ac.int32||0):null,acAt});
           await this._gridRecordAC(ac);
           validateActual(session.mode, session.lastTarget, -ac.int32, limit);
           hardwareFault = false; // P1-only errors may recover without a new planner decision.
