@@ -511,7 +511,11 @@ async writeDeviceName(name, config) {
       await this._gridWaitForIdle();
       if (this._gridStopping) throw new Error('Grid stop requested');
       const current = await this.apiReadRegister(address, 1);
-      if (!current.success || !Number.isInteger(current.uint16) || current.uint16 < 0 || current.uint16 > 2500) {
+      // Control V148 on Venus E v3 can report a raw 3000 W discharge
+      // limit after reset. Recognize only that known starting value for
+      // 44003; the action's 800 W write ceiling and exact read-back stay intact.
+      const knownDischargeResetLimit = address === 44003 && capability === 'max_discharge_power_limit' && max === 800 && current.uint16 === 3000;
+      if (!current.success || !Number.isInteger(current.uint16) || current.uint16 < 0 || (current.uint16 > 2500 && !knownDischargeResetLimit)) {
         throw new Error('Cannot verify current power limit; no write sent');
       }
       if (current.uint16 === power) {
