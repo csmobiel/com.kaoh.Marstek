@@ -14,6 +14,18 @@ test('P1 freshness and signed readings',()=>{
   assert.throws(()=>parseTelegram(raw.replace('261215','261232'),t));
   assert.equal(parseTelegram(raw.replace('261215142544W','260715152544S'),Date.UTC(2026,6,15,13,25,44)).at,Date.UTC(2026,6,15,13,25,44));
 });
+test('P1 measured clock lead is accepted, without weakening past freshness',()=>{
+  for(const lead of [4428,4935,5038,5070,5167,5295,5999]) {
+    const sample=parseTelegram(raw,t-lead);
+    assert.equal(sample.at,t);
+    assert.equal(sample.gridW,1584);
+  }
+  assert.throws(()=>parseTelegram(raw,t-6000),/ageMs=-6000/);
+  assert.throws(()=>parseTelegram(raw,t-7000),/ageMs=-7000/);
+  assert.equal(parseTelegram(raw,t+15000).at,t);
+  assert.throws(()=>parseTelegram(raw,t+15001),/ageMs=15001/);
+  assert.throws(()=>parseTelegram(raw,NaN));
+});
 test('NOM uses actual AC feedback, no charging, reserve and cap',()=>{
   assert.equal(c(1584,0),-800);
   assert.equal(c(784,-800),-800);
