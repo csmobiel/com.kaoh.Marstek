@@ -1,6 +1,10 @@
 'use strict';
 
 // Local P1 feedback loop. No persistent battery-register writes.
+// A P1 clock can be a few seconds ahead of Homey. Permit a bounded 6 s
+// lead (observed up to 5.3 s); keep the past-age and sample-alignment guards.
+const MAX_P1_FUTURE_MS = 6000;
+const MAX_P1_AGE_MS = 15000;
 function validateRequest(mode, ip, expiry, now) {
   if (!['NOM','SOLAR_CHARGE'].includes(mode)) throw new Error('Unsupported Homey grid mode');
   if (typeof ip !== 'string' || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) throw new Error('P1 IP must be a private IPv4 address');
@@ -24,7 +28,9 @@ function parseTelegram(raw, now) {
   const d=new Date(local);
   if(d.getUTCFullYear()!==2000+yy||d.getUTCMonth()!==mo-1||d.getUTCDate()!==dd||d.getUTCHours()!==hh||d.getUTCMinutes()!==mm||d.getUTCSeconds()!==ss) throw new Error('Invalid P1 time');
   const at=local-(ts[2]==='S'?2:1)*3600000;
-  if (!Number.isFinite(now)||at>now+5000||now-at>15000) throw new Error('Stale P1 telegram');
+  if (!Number.isFinite(now)||at>=now+MAX_P1_FUTURE_MS||now-at>MAX_P1_AGE_MS) {
+    throw new Error(`Stale P1 telegram (ageMs=${now-at})`);
+  }
   const gridW=Math.round((Number(imp[1])-Number(exp[1]))*1000);
   if (!Number.isSafeInteger(gridW)||Math.abs(gridW)>50000) throw new Error('Invalid P1 power');
   return {at,gridW};
