@@ -4,12 +4,13 @@ const assert=require('node:assert/strict');
 const Module=require('node:module');
 const grid=require('../api/GridControl');
 const devicePath=require.resolve('../drivers/venus/device');
-let sample;
+let sample,mono=0;
 const load=Module._load;
 try {
   Module._load=function(request,parent,isMain){
     if(parent?.filename===devicePath){
       if(request==='homey')return {Device:class {}};
+      if(request==='node:perf_hooks')return {performance:{now:()=>mono}};
       if(request==='../../api/ModbusClient')return class {on(){} setConnectionTimeout(){} async retire(){}};
       if(request==='../../api/ACEnergy')return class {};
       if(request==='../../api/GridControl')return {...grid,readP1:()=>sample()};
@@ -43,12 +44,15 @@ function fixture(mode='NOM'){
     if(f.wrongSign && f.battery!==0)f.battery=-f.battery;
     return {success:true};
   };
+  mono=0;const p1Epoch=Date.now();
   sample=async()=>{
     if(f.p1Error)throw Error('P1 missing');
-    return {at:Date.now(),gridW:f.house+f.battery};
+    return {at:p1Epoch+mono,receivedAt:Date.now(),gridW:f.house+f.battery};
   };
   f.session={mode,ip:'192.168.50.2',validUntil:Date.now()+900000,lastTarget:0,needsStop:false,abortAfterStop:false};
-  f.step=()=>d._gridRun(f.session,()=>true);
+  f.session.p1Freshness=new grid.P1Freshness();
+  f.session.p1Freshness.observe({at:p1Epoch,receivedAt:Date.now()},mono);
+  f.step=(ms=10000)=>{mono+=ms;return d._gridRun(f.session,()=>true);};
   return f;
 }
 
@@ -65,12 +69,15 @@ test('real driver methods: solar charge, cap, SOC cutoff, no reverse',async()=>{
   const f=fixture('SOLAR_CHARGE');f.house=-1000;
   assert.equal(await f.step(),'ok');assert.equal(f.battery,950);assert.equal(f.regs.get(42010),1);
   f.house=-4000;assert.equal(await f.step(),'ok');assert.equal(f.battery,2500);
-  f.regs.set(32104,100);assert.equal(await f.step(),'ok');assert.equal(f.battery,0);
+  f.regs.set(32104,100);assert.equal(await f.step(),'done');assert.equal(f.battery,0);
 });
-test('real driver methods: P1 outage stops, then resumes; expired lease stops',async()=>{
+test('real driver methods: P1 outage holds, pauses once at timeout, then resumes; expired lease stops',async()=>{
   const f=fixture();await f.step();f.p1Error=true;
-  assert.equal(await f.step(),'ok');assert.equal(f.battery,0);
-  f.p1Error=false;assert.equal(await f.step(),'ok');assert.equal(f.battery,-800);
+  const n=f.writes.length;
+  assert.equal(await f.step(),'ok');assert.equal(f.battery,-800);assert.equal(f.writes.length,n);
+  assert.equal(await f.step(110000),'ok');assert.equal(f.battery,0);
+  const stoppedWrites=f.writes.length;await f.step();assert.equal(f.writes.length,stoppedWrites);
+  f.p1Error=false;assert.equal(await f.step(),'ok');assert.equal(f.battery,0);assert.equal(await f.step(),'ok');assert.equal(f.battery,-800);
   f.session.validUntil=Date.now()-1;assert.equal(await f.step(),'done');assert.equal(f.battery,0);
 });
 test('real driver methods: inverted physical response stops and aborts session',async()=>{
@@ -82,8 +89,8 @@ test('real driver methods: SOC reserve, busy polling and manual verified standby
   const f=fixture();f.d._pollInFlight=true;
   assert.equal(await f.step(),'busy');assert.equal(f.writes.length,0);f.d._pollInFlight=false;
   await f.step();f.regs.set(32104,15);
-  assert.equal(await f.step(),'ok');assert.equal(f.battery,0);
-  f.regs.set(32104,50);await f.step();
+  assert.equal(await f.step(),'done');assert.equal(f.battery,0);
+  f.regs.set(32104,50);f.session.abortAfterStop=false;await f.step();
   let cancelled=false;f.d._gridControl={active:true,cancel:async()=>{cancelled=true;}};
   await f.d.actionVerifiedStandby();assert.equal(cancelled,true);assert.equal(f.battery,0);
 });
