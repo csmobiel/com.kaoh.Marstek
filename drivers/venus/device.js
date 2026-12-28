@@ -4,7 +4,8 @@ const Homey = require('homey');
 const ModbusClient = require('../../api/ModbusClient');
 const ACEnergy = require('../../api/ACEnergy');
 const {ensureReportCapabilities,applyReport}=require('../../api/PlannerReport');
-const {validateRequest, computeTarget, validateActual, shouldWrite, readP1, GridControl} = require('../../api/GridControl');
+const {validateRequest, computeTarget, validateActual, shouldWrite, readP1, GridControl, P1Freshness} = require('../../api/GridControl');
+const {performance} = require('node:perf_hooks');
 const http = require('http');
 
 class VenusBatteryDevice extends Homey.Device {
@@ -152,6 +153,13 @@ class VenusBatteryDevice extends Homey.Device {
     } catch (error) {
       this.log('AC energy setup failed:', error.message);
     }
+
+    // The watchdog may use this read-only status only with a fresh heartbeat.
+    // Reset any persisted session status before the first poll on app restart.
+    try {
+      if (!this.hasCapability('grid_control_status')) await this.addCapability('grid_control_status');
+      await this._gridPublishStatus(null,'IDLE');
+    } catch (error) { this.error('Grid status setup failed:',error.message); }
 
     // Start polling
     this.startPolling();
@@ -2499,7 +2507,12 @@ async writeDeviceName(name, config) {
     })();
     this._gridStopPromise = stop;
     try {
-      return await stop;
+      const result=await stop;
+      await this._gridPublishStatus(null,'IDLE');
+      return result;
+    } catch (error) {
+      await this._gridPublishStatus(null,'FAILED');
+      throw error;
     } finally {
       this._gridStopPromise = null;
       this._gridStopping = false;
@@ -2571,6 +2584,13 @@ async writeDeviceName(name, config) {
     catch (error) { this.error('Grid telemetry publication failed:', cap, error.message); }
   }
 
+  async _gridPublishStatus(session,state) {
+    await this._gridPublishCapability('grid_control_status',JSON.stringify({
+      schema:1,state,mode:session?.mode||null,validUntil:session?.validUntil||null,
+      at:Date.now(),target:session?.lastTarget??0
+    }));
+  }
+
   async _gridRecordAC(ac) {
     if (!ac.success || !Number.isInteger(ac.int32) || Math.abs(ac.int32) > 4000) {
       this._recordACEnergy(null);
@@ -2588,6 +2608,7 @@ async writeDeviceName(name, config) {
     const request = validateRequest(args.mode, args.p1_ip, args.valid_until, Date.now());
     if (this._gridStartBusy || this._gridStopping || this._persistentPowerLimitBusy) throw new Error('Grid control transition already running');
     if (this._gridControl?.refresh(request)) {
+      // Preserve both the last safe setpoint and P1 freshness across renewals.
       this._pushModeEvent('grid_lease_refreshed',{mode:request.mode,validUntil:request.validUntil});
       return true;
     }
@@ -2614,7 +2635,13 @@ async writeDeviceName(name, config) {
           this.error('Homey grid control:', error.message);
         },
       });
-      this._gridControl.start({...request,pollRecoveryGeneration:this._lastPollRecoveryGeneration});
+      const session = {...request,pollRecoveryGeneration:this._lastPollRecoveryGeneration,p1Freshness:new P1Freshness(),p1Paused:false};
+      await this._gridPublishStatus({...session,lastTarget:0},'STARTING');
+      if (this._gridGeneration !== generation || this._isDeleted || request.validUntil <= Date.now()) {
+        await this._gridPublishStatus(null,'IDLE');
+        throw new Error('Grid control start cancelled or expired');
+      }
+      this._gridControl.start(session);
       this._pushModeEvent('grid_started',{mode:request.mode,validUntil:request.validUntil});
       return true;
     } finally {
@@ -2639,15 +2666,20 @@ async writeDeviceName(name, config) {
     try {
       return await this._v3WithControlLock(async () => {
         if (!isCurrent()) return 'done';
-        if (session.needsStop || Date.now() >= session.validUntil) {
+        // All hard stops are verified and terminate the session, including an
+        // expired lease. Only a P1-only timeout may pause without cancelling.
+        const hardStop=async reason=>{
+          session.needsStop=true; session.abortAfterStop=true;
+          await this._gridPublishStatus(session,'FAILED');
           await this._v3VerifiedStandbyUnlocked(true);
-          this._pushModeEvent('grid_verified_stop',{mode:session.mode,reason:session.abortAfterStop?'aborted':Date.now()>=session.validUntil?'lease_expired':'pending_stop'});
-          session.lastTarget = 0;
-          session.missingOutputCount = 0;
-          session.needsStop = false;
-          return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
+          session.lastTarget=0; session.missingOutputCount=0; session.needsStop=false;
+          this._pushModeEvent('grid_verified_stop',{mode:session.mode,reason,abort:true});
+          await this._gridPublishStatus(null,'IDLE');
+          return 'done';
+        };
+        if (session.needsStop || Date.now() >= session.validUntil) {
+          return hardStop(Date.now()>=session.validUntil?'lease_expired':'aborted');
         }
-        let hardwareFault = true;
         const diagnostic={mode:session.mode,previousTarget:session.lastTarget,validUntil:session.validUntil};
         try {
           if (this.getCapabilityValue('backup_mode') !== false ||
@@ -2663,51 +2695,74 @@ async writeDeviceName(name, config) {
           const limit = await this._v3ReadControlRegister(session.mode === 'NOM' ? 44003 : 44002);
           if (limit !== (session.mode === 'NOM' ? 800 : 2500)) throw new Error('Persistent power limit changed');
           const soc = await this._v3ReadControlRegister(32104);
+          if (!Number.isInteger(soc)||soc<0||soc>100) throw new Error('Invalid battery SOC');
           const ac = await this.apiReadRegister(32202, 2);
           const acAt = Date.now();
           Object.assign(diagnostic,{soc,limit,actualW:ac.success&&Number.isInteger(ac.int32)?(-ac.int32||0):null,acAt});
           await this._gridRecordAC(ac);
           validateActual(session.mode, session.lastTarget, -ac.int32, limit);
-          hardwareFault = false; // P1-only errors may recover without a new planner decision.
-          const p1 = await readP1(session.ip, http);
-          Object.assign(diagnostic,{gridW:p1.gridW,p1At:p1.at});
-          if (Math.abs(p1.at - acAt) > 7000) throw new Error('P1 and battery samples not aligned');
-          const target = computeTarget({mode:session.mode,gridW:p1.gridW,batteryW:-ac.int32,soc,limit});
-          diagnostic.calculatedTarget=target;
-          // Allow inverter start-up, but do not indefinitely trust a nonzero command with no output.
-          hardwareFault = true;
-          if (Math.abs(session.lastTarget) >= 100 && Math.abs(target) >= 100 && Math.abs(ac.int32) < 30) {
-            session.missingOutputCount = (session.missingOutputCount || 0) + 1;
-            if (session.missingOutputCount >= 3) throw new Error('Requested battery power not delivered');
-          } else session.missingOutputCount = 0;
-          hardwareFault = false;
-          if (!isCurrent()) return 'done';
-          if (Date.now() >= session.validUntil) {
-            session.needsStop = true;
-            await this._v3VerifiedStandbyUnlocked(true);
-            session.lastTarget = 0;
-            session.missingOutputCount = 0;
-            session.needsStop = false;
-            return 'done';
+          // SOC and measured battery checks never depend on P1 validity.
+          if ((session.mode==='NOM'&&soc<=15)||(session.mode==='SOLAR_CHARGE'&&soc>=100)) {
+            return hardStop(session.mode==='NOM'?'soc_min':'soc_max');
           }
-          if (shouldWrite(session.mode, session.lastTarget, target, p1.gridW)) {
-            hardwareFault = true; // An ambiguous write must not restart this session.
-            await this._gridApplyTarget(session, target);
+          const checkOutput=target=>{
+            if (Math.abs(session.lastTarget)>=100&&Math.abs(target)>=100&&Math.abs(ac.int32)<30) {
+              session.missingOutputCount=(session.missingOutputCount||0)+1;
+              if (session.missingOutputCount>=3) throw new Error('Requested battery power not delivered');
+            } else session.missingOutputCount=0;
+          };
+          if (!isCurrent()) return 'done';
+          if (Date.now()>=session.validUntil) return hardStop('lease_expired');
+
+          // Only the P1 request/validation below is eligible for a soft hold.
+          // Hardware checks above still run every tick, even during an outage.
+          let p1,p1Error;
+          if (!session.p1Freshness) session.p1Freshness=new P1Freshness();
+          try {
+            p1=await readP1(session.ip,http);
+            Object.assign(diagnostic,{gridW:p1.gridW,p1At:p1.at,p1ReceivedAt:p1.receivedAt,p1ClockAgeMs:p1.receivedAt-p1.at});
+            // Compare local read times, not clocks on different devices.
+            if (Math.abs(p1.receivedAt-acAt)>7000) throw new Error('P1 and battery read times not aligned');
+            if (!session.p1Freshness.observe(p1,performance.now())) throw new Error('P1 timestamp not yet proven advancing');
+          } catch(error) { p1Error=error; }
+          if (!isCurrent()) return 'done';
+          if (Date.now()>=session.validUntil) return hardStop('lease_expired');
+          if (p1Error) {
+            const hold=session.p1Freshness.canHold(session.mode,performance.now());
+            const message=String(p1Error.message||p1Error);
+            this._pushModeEvent('grid_fault',{...diagnostic,hardwareFault:false,message,hold});
+            // Never calculate or increase a setpoint from stale P1 data.
+            if (hold) {
+              checkOutput(session.lastTarget);
+              await this._gridPublishStatus(session,'P1_HOLD');
+              return 'ok';
+            }
+            if (!session.p1Paused) {
+              const wasActive=session.lastTarget!==0;
+              if (wasActive) await this._gridApplyTarget(session,0);
+              // If already verified idle, do not repeat stop writes. Require
+              // two advancing samples before resuming after a long outage.
+              if (session.p1Freshness.lastGood!==null) session.p1Freshness.reset();
+              session.p1Paused=true;
+              this._pushModeEvent(wasActive?'grid_verified_stop':'grid_p1_paused',{mode:session.mode,reason:'p1_timeout',abort:false});
+            }
+            await this._gridPublishStatus(session,'P1_PAUSED');
+            return 'ok';
+          }
+          const target=computeTarget({mode:session.mode,gridW:p1.gridW,batteryW:-ac.int32,soc,limit});
+          diagnostic.calculatedTarget=target;
+          checkOutput(target);
+          if (shouldWrite(session.mode,session.lastTarget,target,p1.gridW)) {
+            await this._gridApplyTarget(session,target);
             this._pushModeEvent('grid_target_applied',{...diagnostic,target});
           }
+          session.p1Paused=false;
+          await this._gridPublishStatus(session,'ACTIVE');
           return 'ok';
-        } catch (error) {
-          session.needsStop = true;
-          session.abortAfterStop = hardwareFault;
-          this._pushModeEvent('grid_fault',{...diagnostic,hardwareFault,missingOutputCount:session.missingOutputCount||0,message:String(error.message||error)});
-          // Even if a write failed ambiguously, do not resume until actual standby is confirmed.
-          await this._v3VerifiedStandbyUnlocked(true);
-          session.lastTarget = 0;
-          session.missingOutputCount = 0;
-          session.needsStop = false;
-          this._pushModeEvent('grid_verified_stop',{mode:session.mode,reason:String(error.message||error),abort:session.abortAfterStop});
-          this.error('Homey grid control stopped for invalid data:', error.message);
-          return session.abortAfterStop || Date.now() >= session.validUntil ? 'done' : 'ok';
+        } catch(error) {
+          this._pushModeEvent('grid_fault',{...diagnostic,hardwareFault:true,missingOutputCount:session.missingOutputCount||0,message:String(error.message||error)});
+          // Ambiguous hardware writes/read failures remain fail-closed.
+          return hardStop(String(error.message||error));
         }
       });
     } finally {
