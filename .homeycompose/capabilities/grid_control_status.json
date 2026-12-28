@@ -1,0 +1,11 @@
+{
+  "type": "string",
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": false,
+  "title": {
+    "en": "Grid control status",
+    "nl": "Status netregeling"
+  }
+}
