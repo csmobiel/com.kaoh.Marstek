@@ -1,30 +1,49 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {validateRequest,parseTelegram,computeTarget,validateActual,shouldWrite,GridControl}=require('../api/GridControl');
+const {validateRequest,parseTelegram,computeTarget,validateActual,shouldWrite,GridControl,P1Freshness}=require('../api/GridControl');
 const t=Date.UTC(2026,11,15,13,25,44);
 const raw='\r\n0-0:1.0.0(261215142544W)\r\n1-0:1.7.0(01.584*kW)\r\n1-0:2.7.0(00.000*kW)\r\n';
 const c=(gridW,batteryW,soc=50,mode='NOM',limit=2500)=>computeTarget({mode,gridW,batteryW,soc,limit});
 test('P1 freshness and signed readings',()=>{
   assert.equal(parseTelegram(raw,t).gridW,1584);
   assert.equal(parseTelegram(raw.replace('01.584','00.000').replace('2.7.0(00.000','2.7.0(02.000'),t).gridW,-2000);
-  assert.throws(()=>parseTelegram(raw,t+16000));
-  assert.throws(()=>parseTelegram(raw,t-6000));
+  assert.throws(()=>parseTelegram(raw,t+30001));
+  assert.throws(()=>parseTelegram(raw,t-60001));
   assert.throws(()=>parseTelegram(raw.replace('1-0:2.7.0','x'),t));
   assert.throws(()=>parseTelegram(raw.replace('261215','261232'),t));
   assert.equal(parseTelegram(raw.replace('261215142544W','260715152544S'),Date.UTC(2026,6,15,13,25,44)).at,Date.UTC(2026,6,15,13,25,44));
 });
-test('P1 measured clock lead is accepted, without weakening past freshness',()=>{
-  for(const lead of [4428,4935,5038,5070,5167,5295,5999]) {
+test('P1 clock skew tolerated but gross timestamp errors rejected',()=>{
+  for(const lead of [4428,4935,5038,5070,5167,5295,15000,60000]) {
     const sample=parseTelegram(raw,t-lead);
     assert.equal(sample.at,t);
+    assert.equal(sample.receivedAt,t-lead);
     assert.equal(sample.gridW,1584);
   }
-  assert.throws(()=>parseTelegram(raw,t-6000),/ageMs=-6000/);
-  assert.throws(()=>parseTelegram(raw,t-7000),/ageMs=-7000/);
-  assert.equal(parseTelegram(raw,t+15000).at,t);
-  assert.throws(()=>parseTelegram(raw,t+15001),/ageMs=15001/);
+  assert.throws(()=>parseTelegram(raw,t-60001),/ageMs=-60001/);
+  assert.equal(parseTelegram(raw,t+30000).at,t);
+  assert.throws(()=>parseTelegram(raw,t+30001),/ageMs=30001/);
   assert.throws(()=>parseTelegram(raw,NaN));
+});
+test('P1 freshness requires advancing source time and bounded monotonic hold',()=>{
+  const f=new P1Freshness(),sample=(at,receivedAt=t)=>({at,receivedAt});
+  assert.equal(f.observe(sample(t),0),false);
+  assert.equal(f.canHold('NOM',0),false);
+  assert.equal(f.observe(sample(t),10000),false);
+  assert.equal(f.observe(sample(t+10000),10001),true);
+  assert.equal(f.observe(sample(t+10000),20000),false);
+  assert.equal(f.canHold('NOM',130000),true);
+  assert.equal(f.canHold('NOM',130001),false);
+  assert.equal(f.canHold('SOLAR_CHARGE',70000),true);
+  assert.equal(f.canHold('SOLAR_CHARGE',70001),false);
+  // Clock jump / backward sample cannot extend the hold.
+  assert.equal(f.observe(sample(t-10000),30000),false);
+  assert.equal(f.observe(sample(t+100000),40000),false);
+  assert.equal(f.lastGood,10001);
+  f.reset();
+  assert.equal(f.observe(sample(t+200000),200000),false);
+  assert.equal(f.observe(sample(t+210000),210000),true);
 });
 test('NOM uses actual AC feedback, no charging, reserve and cap',()=>{
   assert.equal(c(1584,0),-800);
