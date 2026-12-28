@@ -74,7 +74,8 @@
     "report_next_mode",
     "report_next_time",
     "report_midnight_soc",
-    "report_status"
+    "report_status",
+    "grid_control_status"
   ],
   "capabilitiesOptions": {
     "onoff": {
